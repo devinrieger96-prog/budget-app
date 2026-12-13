@@ -19,6 +19,11 @@ and phones.
   `120+45` work), move money between categories, hold money for next month, copy last month,
   budget your 3-month average, or fill up to goals. Leftover money rolls over; overspending
   comes out of next month's To Budget (or rolls over as a negative per category, if you choose).
+- **Two ways to budget**, switchable any time in *Settings* (or picked when starting a budget):
+  *envelope budgeting* (above), or a *tracking budget*, where you plan what you expect to earn and
+  spend each month and see how it went. A tracking budget has no To Budget and nothing rolls over;
+  the card shows what you saved. What you've budgeted is kept for both, so switching back loses
+  nothing. Actual Budget exports that use its tracking budget come over as one.
 - **Goals.** A monthly amount, an amount by a date, or a balance to keep. The budget shows how
   close each category is.
 - **Accounts.** Chequing, savings, credit cards, cash, loans, investments and more. On-budget

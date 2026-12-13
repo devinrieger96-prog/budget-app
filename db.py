@@ -45,6 +45,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             currency TEXT NOT NULL DEFAULT 'CAD',
+            mode TEXT NOT NULL DEFAULT 'envelope', -- envelope (every dollar a job, rolls over) | tracking (plan vs actual)
             created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
             created_at TEXT NOT NULL
         );
@@ -185,5 +186,8 @@ def init_db():
         );
         """
     )
+    # Columns added after the first release.
+    if "mode" not in {r[1] for r in conn.execute("PRAGMA table_info(budgets)")}:
+        conn.execute("ALTER TABLE budgets ADD COLUMN mode TEXT NOT NULL DEFAULT 'envelope'")
     conn.commit()
     conn.close()

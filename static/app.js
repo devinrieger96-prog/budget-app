@@ -261,7 +261,7 @@
         if (a && a.textContent !== c.af) { a.textContent = c.af; a.classList.remove('flashnum'); void a.offsetWidth; a.classList.add('flashnum'); }
         if (a) setClass(a, c.available);
         if (s) s.textContent = c.sf;
-        if (cs) cs.textContent = c.spent_pos + ' spent';
+        if (cs) cs.textContent = inp.closest('[data-income]') ? c.sf + ' received' : c.spent_pos + ' spent';
         if (g) {
           g.hidden = !c.goal;
           if (c.goal) { g.querySelector('i').style.width = (c.goal.frac * 100) + '%'; g.classList.toggle('done', c.goal.frac >= 1); g.title = 'Goal: ' + c.goal.target; }
@@ -272,10 +272,17 @@
         [['gb', 'bf'], ['gs', 'sf'], ['ga', 'af']].forEach(function (x) { var el = document.getElementById(x[0] + id); if (el) el.textContent = gr[x[1]]; });
       });
       var card = $('[data-tbcard]'), tb = p.to_budget;
-      card.classList.toggle('over', tb < 0); card.classList.toggle('zero', tb === 0);
-      $('[data-tblabel]').textContent = tb < 0 ? 'Overbudgeted' : tb === 0 ? 'All money budgeted' : 'To budget';
-      $('[data-tbnum]').textContent = p.to_budget_f;
-      var t2 = $('[data-tbnum2]'); if (t2) t2.textContent = (tb < 0 ? '-' : '') + p.to_budget_f;
+      if (p.mode === 'tracking') {
+        card.classList.toggle('over', p.saved < 0);
+        $('[data-tblabel]').textContent = p.saved < 0 ? 'Spent more than came in' : 'Saved this month';
+        $('[data-tbnum]').textContent = p.saved_f;
+        var s2 = $('[data-tbnum2]'); if (s2) s2.textContent = (p.saved < 0 ? '-' : '') + p.saved_f;
+      } else {
+        card.classList.toggle('over', tb < 0); card.classList.toggle('zero', tb === 0);
+        $('[data-tblabel]').textContent = tb < 0 ? 'Overbudgeted' : tb === 0 ? 'All money budgeted' : 'To budget';
+        $('[data-tbnum]').textContent = p.to_budget_f;
+        var t2 = $('[data-tbnum2]'); if (t2) t2.textContent = (tb < 0 ? '-' : '') + p.to_budget_f;
+      }
       $$('[data-k]').forEach(function (el) { var v = p[el.dataset.k]; if (v != null) el.textContent = (el.closest('#tbsheet') && el.dataset.k === 'budgeted_f' ? '-' : '') + v; });
       if (current) fillCat(current);
     };
@@ -318,11 +325,14 @@
       $('#cattitle').textContent = row.dataset.name;
       $('[data-cstx]', cs).href = '/transactions?category=' + id + '&month=' + month;
       $('[data-csedit]', cs).href = '/categories#c' + id;
+      var isIncome = !!row.dataset.income, other = grid.dataset.mode === 'tracking' ? '' : 'tb';
+      $$('[data-csl]', cs).forEach(function (el) { el.textContent = el.dataset.csl.split('|')[isIncome ? 1 : 0]; });
+      $('[data-csmove]', cs).hidden = isIncome;
       fillCat(id);
       var c = data.cats[id];
       var from = $('[data-mvfrom]', cs), to = $('[data-mvto]', cs);
-      if (c.available < 0) { from.value = 'tb'; to.value = id; $('[data-mvamt]', cs).value = (-c.available / 100).toFixed(2); $('[data-csmove]', cs).open = true; }
-      else { from.value = id; to.value = 'tb'; $('[data-mvamt]', cs).value = ''; $('[data-csmove]', cs).open = false; }
+      if (c.available < 0 && !isIncome) { from.value = other; to.value = id; $('[data-mvamt]', cs).value = (-c.available / 100).toFixed(2); $('[data-csmove]', cs).open = true; }
+      else { from.value = id; to.value = other; $('[data-mvamt]', cs).value = ''; $('[data-csmove]', cs).open = false; }
       var q = $('[data-csquick]', cs), rec = $('[data-csrecent]', cs);
       q.innerHTML = ''; rec.innerHTML = '<li class="muted">Loading…</li>';
       fetch('/api/category/' + id + '/' + month, {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (j) {

@@ -20,6 +20,23 @@
   {% else %}<p class="muted">Shared with you. Only the person who made it can rename it or share it.</p>{% endif %}
 </section>
 
+<section class="tile setcard" id="mode">
+  <h2>How you budget</h2>
+  {% if is_owner() %}
+  <form method="post" action="{{ url_for('settings_save') }}" class="formstack" data-autosubmit>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="mode">
+    <div class="modes">
+      {% for key, (label, about) in modes.items() %}
+      <label class="{{ 'on' if key == budget_mode() }}"><input type="radio" name="mode" value="{{ key }}" {{ 'checked' if key == budget_mode() }}><span><b>{{ label }}</b>{{ about }}</span></label>
+      {% endfor %}
+    </div>
+    <p class="muted small u-m0">Switch whenever you like. What you've budgeted each month is kept for both, so switching back puts everything where it was.</p>
+    <div data-hideauto><button class="btn">Switch</button></div>
+  </form>
+  {% else %}<p class="muted">{{ modes[budget_mode()][0] }}. {{ modes[budget_mode()][1] }}</p>{% endif %}
+</section>
+
 <section class="tile setcard" id="sharing">
   <h2>Who can see it</h2>
   <p class="muted">{% if people|length == 1 %}Only you. Share it with someone, like a partner, to budget together. They sign in with their own Plex account and see everything in this budget.{% else %}Everyone here sees and changes the whole budget.{% endif %}</p>

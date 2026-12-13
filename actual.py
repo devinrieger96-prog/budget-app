@@ -185,6 +185,22 @@ def _copy(conn, src, name, currency, user_id):
             if t["transferred_id"] and t["id"] in tx and t["transferred_id"] in tx:
                 conn.execute("UPDATE transactions SET transfer_id = ? WHERE id = ?", (tx[t["transferred_id"]], tx[t["id"]]))
 
+    # A tracking ("report") budget in Actual keeps its amounts in reflect_budgets instead.
+    pref = None
+    if "preferences" in tables:
+        r = src.execute("SELECT value FROM preferences WHERE id = 'budgetType'").fetchone()
+        pref = str(r["value"]).strip("\"") if r else None
+    has_zero = "zero_budgets" in tables and src.execute("SELECT 1 FROM zero_budgets LIMIT 1").fetchone()
+    has_reflect = "reflect_budgets" in tables and src.execute("SELECT 1 FROM reflect_budgets LIMIT 1").fetchone()
+    if pref in ("report", "tracking") or (pref not in ("rollover", "envelope") and has_reflect and not has_zero):
+        conn.execute("UPDATE budgets SET mode = 'tracking' WHERE id = ?", (bid,))
+        if has_reflect:
+            for b in src.execute("SELECT month, category, amount FROM reflect_budgets"):
+                cid, m = cat.get(b["category"]), str(b["month"] or "")
+                if cid and len(m) == 6 and b["amount"]:
+                    engine.set_budgeted(conn, cid, "%s-%s" % (m[:4], m[4:]), int(b["amount"]))
+        tables = tables - {"zero_budgets", "zero_budget_months"}
+
     # Budgeted amounts and money held for next month
     if "zero_budgets" in tables:
         for b in src.execute("SELECT month, category, amount FROM zero_budgets"):

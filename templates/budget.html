@@ -20,9 +20,9 @@
         <button name="action" value="copy">{{ icon('repeat') }}Copy last month's budget</button>
         <button name="action" value="average">{{ icon('chart') }}Budget 3-month averages</button>
         <button name="action" value="goals">{{ icon('target') }}Fill up to goals</button>
-        {% if d.hold %}<button name="action" value="release">{{ icon('switch') }}Release held money</button>{% endif %}
+        {% if d.hold and not tracking() %}<button name="action" value="release">{{ icon('switch') }}Release held money</button>{% endif %}
       </form>
-      <button type="button" data-open="#holdsheet">{{ icon('lock') }}Hold money for next month</button>
+      {% if not tracking() %}<button type="button" data-open="#holdsheet">{{ icon('lock') }}Hold money for next month</button>{% endif %}
       <a href="{{ url_for('categories') }}">{{ icon('tag') }}Edit categories</a>
       <a href="{{ url_for('budget_month', month=month, hidden=None if show_hidden else 1) }}">{{ icon('grid') }}{{ 'Hide' if show_hidden else 'Show' }} hidden categories</a>
       <form method="post" action="{{ url_for('budget_action', month=month) }}" data-confirm="Clear every amount budgeted in {{ money.month_name(month) }}?"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -32,6 +32,22 @@
 </div>
 
 {% set tb = d.to_budget %}
+{% if tracking() %}
+{% set sv = d.saved %}
+<section class="tile tbcard track {{ 'over' if sv < 0 }}" data-tbcard>
+  <button type="button" class="tbmain" data-open="#tbsheet">
+    <span class="tblabel" data-tblabel>{{ 'Spent more than came in' if sv < 0 else 'Saved this month' }}</span>
+    <span class="tbnum" data-tbnum>{{ p.saved_f }}</span>
+  </button>
+  <ul class="tbbits">
+    <li>Expected income<b data-k="income_planned_f">{{ p.income_planned_f }}</b></li>
+    <li>Received<b data-k="income_f">{{ p.income_f }}</b></li>
+    <li>Budgeted<b data-k="budgeted_f">{{ p.budgeted_f }}</b></li>
+    <li>Spent<b data-k="spent_pos_f">{{ p.spent_pos_f }}</b></li>
+    <li>Planned to save<b data-k="planned_saving_f">{{ p.planned_saving_f }}</b></li>
+  </ul>
+</section>
+{% else %}
 <section class="tile tbcard {{ 'over' if tb < 0 else 'zero' if tb == 0 }}" data-tbcard>
   <button type="button" class="tbmain" data-open="#tbsheet">
     <span class="tblabel" data-tblabel>{{ 'Overbudgeted' if tb < 0 else 'All money budgeted' if tb == 0 else 'To budget' }}</span>
@@ -45,6 +61,7 @@
     {% if d.hold %}<li>Held for {{ money.month_name(next_month, year=False) }}<b>{{ p.hold_f }}</b></li>{% endif %}
   </ul>
 </section>
+{% endif %}
 
 {% if not accounts_list() %}
 <a class="notice info" href="{{ url_for('accounts') }}?add=1">{{ icon('bank') }}<span class="grow">Add your bank accounts and cards to start. Their balances become money to budget.</span>{{ icon('right') }}</a>
@@ -56,8 +73,9 @@
 <a class="notice info" href="{{ url_for('bills') }}">{{ icon('calendar') }}<span class="grow">{{ due_bills() }} bill{{ 's' if due_bills() != 1 }} due. Add {{ 'it' if due_bills() == 1 else 'them' }} when {{ 'it\'s' if due_bills() == 1 else 'they\'re' }} paid.</span>{{ icon('right') }}</a>
 {% endif %}
 
-<div class="bgrid" data-budget data-month="{{ month }}">
-  <div class="brow bhead"><span>Category</span><span>Budgeted</span><span class="hspent">Spent</span><span>Available</span></div>
+<div class="bgrids" data-budget data-month="{{ month }}" data-mode="{{ budget_mode() }}">
+<div class="bgrid">
+  <div class="brow bhead"><span>Category</span><span>Budgeted</span><span class="hspent">Spent</span><span>{{ 'Remaining' if tracking() else 'Available' }}</span></div>
   {% for g, cats in category_tree() if not g.is_income and (not g.hidden or show_hidden) %}
   {% set gt = p.groups[g.id] %}
   <div class="brow bgroup"><span class="gname">{{ g.name }}{% if g.hidden %} <span class="tag">Hidden</span>{% endif %}</span><span class="num" id="gb{{ g.id }}">{{ gt.bf }}</span><span class="num gspent" id="gs{{ g.id }}">{{ gt.sf }}</span><span class="num" id="ga{{ g.id }}">{{ gt.af }}</span></div>
@@ -78,6 +96,22 @@
   {% endfor %}
 </div>
 
+{% if tracking() %}
+<div class="bgrid bincome track">
+  <div class="brow bhead"><span>Income</span><span>Expected</span><span>Received</span><span class="diff">Difference</span></div>
+  {% for g, cats in category_tree() if g.is_income %}
+  {% for c in cats if not c.hidden or show_hidden %}
+  {% set x = p.cats[c.id] %}
+  <div class="brow bcat" data-cat="{{ c.id }}" data-name="{{ c.name }}" data-income="1">
+    <button type="button" class="cname" data-catsheet="{{ c.id }}"><span>{{ c.name }}</span><span class="csub" id="cs{{ c.id }}">{{ x.sf }} received</span></button>
+    <span><input class="amt" inputmode="decimal" value="{{ x.b }}" placeholder="0.00" data-amt="{{ c.id }}" aria-label="Expected from {{ c.name }}" enterkeyhint="next"></span>
+    <span class="num" id="s{{ c.id }}">{{ x.sf }}</span>
+    <span class="diff"><span class="avail {{ 'pos' if x.available > 0 else 'neg' if x.available < 0 else '' }}" id="a{{ c.id }}">{{ x.af }}</span></span>
+  </div>
+  {% endfor %}
+  {% endfor %}
+</div>
+{% else %}
 <div class="bgrid bincome">
   <div class="brow bhead"><span>Income</span><span></span><span class="hspent"></span><span>Received</span></div>
   {% for g, cats in category_tree() if g.is_income %}
@@ -86,8 +120,23 @@
   {% endfor %}
   {% endfor %}
 </div>
+{% endif %}
+</div>
 
 {# To Budget, explained #}
+{% if tracking() %}
+<dialog id="tbsheet" class="sheet">
+  <form method="dialog">
+    <div class="sheethead"><h2>How {{ money.month_name(month, year=False) }} is going</h2><button class="iconbtn" aria-label="Close">{{ icon('x') }}</button></div>
+    <ul class="rows">
+      <li><span class="rowmain">Income received<span class="rowsub muted small">Expected {{ p.income_planned_f }}</span></span><span class="num pos" data-k="income_f">{{ p.income_f }}</span></li>
+      <li><span class="rowmain">Spent<span class="rowsub muted small">Budgeted {{ p.budgeted_f }}</span></span><span class="num neg" data-k="spent_pos_f">{{ p.spent_pos_f }}</span></li>
+      <li><b class="rowmain">{{ 'Spent more than came in' if d.saved < 0 else 'Saved' }}</b><b class="num" data-tbnum2>{{ fmt(d.saved) }}</b></li>
+    </ul>
+    <p class="muted small">This is a tracking budget: you plan what you expect to earn and spend each month, then see how it went. Each month starts fresh, so nothing rolls over. You can switch to envelope budgeting in Settings.</p>
+  </form>
+</dialog>
+{% else %}
 <dialog id="tbsheet" class="sheet">
   <form method="dialog">
     <div class="sheethead"><h2>Where To Budget comes from</h2><button class="iconbtn" aria-label="Close">{{ icon('x') }}</button></div>
@@ -102,8 +151,10 @@
     <p class="muted small">Give every dollar a job until this reaches zero. If it goes below zero you've budgeted money you don't have yet: take some back from a category.</p>
   </form>
 </dialog>
+{% endif %}
 
 {# Hold for next month #}
+{% if not tracking() %}
 <dialog id="holdsheet" class="sheet">
   <form method="post" action="{{ url_for('budget_action', month=month) }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -113,25 +164,26 @@
     <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="hold">Hold</button></div>
   </form>
 </dialog>
+{% endif %}
 
 {# One category: budget it, move money, see what was spent #}
 <dialog id="catsheet" class="sheet wide" aria-labelledby="cattitle">
   <div class="formstack">
     <div class="sheethead"><h2 id="cattitle">Category</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
-    <div class="statline"><div>Budgeted<b data-cs="bf"></b></div><div>Spent<b data-cs="sf"></b></div><div>Available<b data-cs="af"></b></div></div>
-    <label>Budget for {{ money.month_name(month, year=False) }}<input class="amtbig" inputmode="decimal" data-csamt placeholder="0.00"></label>
+    <div class="statline"><div><span data-csl="Budgeted|Expected">Budgeted</span><b data-cs="bf"></b></div><div><span data-csl="Spent|Received">Spent</span><b data-cs="sf"></b></div><div><span data-csl="{{ 'Remaining' if tracking() else 'Available' }}|Difference">{{ 'Remaining' if tracking() else 'Available' }}</span><b data-cs="af"></b></div></div>
+    <label><span data-csl="Budget for {{ money.month_name(month, year=False) }}|Expected in {{ money.month_name(month, year=False) }}">Budget for {{ money.month_name(month, year=False) }}</span><input class="amtbig" inputmode="decimal" data-csamt placeholder="0.00"></label>
     <div class="quick" data-csquick></div>
     <details class="more" data-csmove>
       <summary>{{ icon('right') }}Move money</summary>
       <div class="formstack">
         <div class="formgrid">
-          <label>From<select data-mvfrom><option value="tb">To Budget</option>{% for g, cats in category_tree() if not g.is_income %}<optgroup label="{{ g.name }}">{% for c in cats %}<option value="{{ c.id }}">{{ c.name }} ({{ p.cats[c.id].af }})</option>{% endfor %}</optgroup>{% endfor %}</select></label>
-          <label>To<select data-mvto><option value="tb">To Budget</option>{% for g, cats in category_tree() if not g.is_income %}<optgroup label="{{ g.name }}">{% for c in cats %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+          <label>From<select data-mvfrom>{% if not tracking() %}<option value="tb">To Budget</option>{% endif %}{% for g, cats in category_tree() if not g.is_income %}<optgroup label="{{ g.name }}">{% for c in cats %}<option value="{{ c.id }}">{{ c.name }} ({{ p.cats[c.id].af }})</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+          <label>To<select data-mvto>{% if not tracking() %}<option value="tb">To Budget</option>{% endif %}{% for g, cats in category_tree() if not g.is_income %}<optgroup label="{{ g.name }}">{% for c in cats %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
         </div>
         <div class="u-m0 rowform"><input inputmode="decimal" data-mvamt placeholder="Amount"><button type="button" class="btn" data-mvgo>{{ icon('move') }}Move</button></div>
       </div>
     </details>
-    <div><h3>Spent this month</h3><ul class="recent" data-csrecent></ul></div>
+    <div><h3 data-csl="Spent this month|Received this month">Spent this month</h3><ul class="recent" data-csrecent></ul></div>
     <div class="sheetbtns"><a class="btn ghost sm" data-cstx href="#">{{ icon('list') }}All Transactions</a><a class="btn ghost sm" data-csedit href="#">{{ icon('edit') }}Edit Category</a><span class="grow"></span><button type="button" class="btn" data-close>Done</button></div>
   </div>
 </dialog>
