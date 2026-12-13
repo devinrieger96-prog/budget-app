@@ -129,6 +129,15 @@ def budget():
     return g.budget
 
 
+def mode():
+    b = budget()
+    return b["mode"] if b and b["mode"] in engine.MODES else "envelope"
+
+
+def tracking():
+    return mode() == "tracking"
+
+
 def bid():
     return budget()["id"]
 
@@ -361,7 +370,7 @@ def who_stamp():
 
 
 app.jinja_env.globals.update(
-    csrf_token=csrf_token, app_name=APP_NAME, current_user=current_user, budget=budget, my_budgets=my_budgets,
+    csrf_token=csrf_token, app_name=APP_NAME, budget_mode=mode, tracking=tracking, modes=engine.MODES, current_user=current_user, budget=budget, my_budgets=my_budgets,
     accounts_list=accounts_list, category_tree=category_tree, uncategorized=uncategorized, due_bills=due_bills,
     my_invites=my_invites, who_stamp=who_stamp, fmt=fmt, money=money, colors=COLORS, kinds=engine.KINDS,
     kind_labels=engine.KIND_LABELS, frequencies=engine.FREQUENCIES, freq_labels=engine.FREQ_LABELS,
@@ -510,7 +519,8 @@ def welcome():
     if request.method == "POST":
         name = engine.clean_name(request.form.get("name"), 60) or "%s's budget" % u["username"]
         currency = request.form.get("currency") if request.form.get("currency") in money.CURRENCIES else "CAD"
-        new = engine.new_budget(db(), name, currency, u["id"], starter=request.form.get("starter") != "0")
+        new = engine.new_budget(db(), name, currency, u["id"], starter=request.form.get("starter") != "0",
+                                mode=request.form.get("mode") or "envelope")
         db().execute("UPDATE users SET budget_id = ? WHERE id = ?", (new, u["id"]))
         db().commit()
         flash("%s is ready. Add your accounts to start." % name)
@@ -656,6 +666,10 @@ def month_payload(data, m):
     return {"month": m, "to_budget": data["to_budget"], "to_budget_f": fmt(abs(data["to_budget"])),
             "budgeted_f": fmt(data["budgeted"]), "spent_f": fmt(data["spent"]), "available_f": fmt(data["available"]),
             "income_f": fmt(data["income"]), "funds_f": fmt(data["available_funds"]),
+            "mode": data["mode"], "income_planned_f": fmt(data["income_planned"]),
+            "saved": data.get("saved", 0), "saved_f": fmt(abs(data.get("saved", 0))),
+            "planned_saving": data.get("planned_saving", 0), "planned_saving_f": fmt(data.get("planned_saving", 0)),
+            "spent_pos_f": fmt(-data["spent"]),
             "over_f": fmt(data["overspent_prev"]), "hold": data["hold"], "hold_f": fmt(data["hold"]),
             "cats": cats, "groups": groups}
 
@@ -684,7 +698,7 @@ def _json_month(month):
 def api_budget_set():
     j = request.get_json(silent=True) or {}
     month, cid = str(j.get("month") or ""), j.get("category")
-    if not money.valid_month(month) or not _own_category(cid):
+    if not money.valid_month(month) or not _own_category(cid, income_ok=tracking()):
         return jsonify(error="Unknown category."), 400
     amt = money.parse(j.get("amount"), 0) if str(j.get("amount") or "").strip() else 0
     if abs(amt) > 10 ** 13:
@@ -704,6 +718,12 @@ def _own_category(cid, income_ok=False):
     return bool(row) and (income_ok or not row["is_income"])
 
 
+def _is_income(cid):
+    r = db().execute("SELECT g.is_income FROM categories c JOIN groups g ON g.id = c.group_id WHERE c.id = ?",
+                     (cid,)).fetchone()
+    return bool(r and r["is_income"])
+
+
 def _budgeted(cid, month):
     r = db().execute("SELECT amount FROM budgeted WHERE category_id = ? AND month = ?", (cid, month)).fetchone()
     return r["amount"] if r else 0
@@ -719,6 +739,8 @@ def api_budget_move():
     src, dst = j.get("from"), j.get("to")
     if not money.valid_month(month) or amt <= 0:
         return jsonify(error="Type how much to move."), 400
+    if tracking() and "tb" in (src, dst):
+        return jsonify(error="A tracking budget has no To Budget. Move it between two categories."), 400
     for c in (src, dst):
         if c != "tb" and not _own_category(c):
             return jsonify(error="Pick where the money comes from and goes to."), 400
@@ -736,7 +758,7 @@ def api_budget_move():
 @login_required
 def api_category(cid, month):
     """Details for the category sheet: quick amounts and recent spending."""
-    if not money.valid_month(month) or not _own_category(cid):
+    if not money.valid_month(month) or not _own_category(cid, income_ok=tracking()):
         abort(404)
     prev = money.month_add(month, -1)
     data = engine.compute(db(), bid(), month)
@@ -747,8 +769,12 @@ def api_category(cid, month):
         "SELECT t.date, t.amount, t.notes, COALESCE(p.name, '') AS payee FROM transactions t "
         "LEFT JOIN payees p ON p.id = t.payee_id WHERE t.category_id = ? AND t.date BETWEEN ? AND ? "
         "ORDER BY t.date DESC, t.id DESC LIMIT 8", (cid, month + "-01", money.month_end(month).isoformat())).fetchall()
-    quick = [("Budgeted last month", last["budgeted"]), ("Spent last month", max(0, -last["spent"])),
-             ("Average spent (3 months)", engine.average_spent(db(), bid(), cid, month))]
+    if _is_income(cid):
+        quick = [("Expected last month", last["budgeted"]), ("Received last month", max(0, last["spent"])),
+                 ("Average received (3 months)", engine.average_spent(db(), bid(), cid, month, income=True))]
+    else:
+        quick = [("Budgeted last month", last["budgeted"]), ("Spent last month", max(0, -last["spent"])),
+                 ("Average spent (3 months)", engine.average_spent(db(), bid(), cid, month))]
     if target is not None:
         quick.append(("Goal", target))
     return jsonify({
@@ -767,11 +793,16 @@ def budget_action(month):
     conn = db()
     data = engine.compute(conn, bid(), month)
     d = data[month]
+    track = tracking()
     expense = [c for gr, cs in category_tree() if not gr["is_income"] for c in cs]
+    income = [c for gr, cs in category_tree() if gr["is_income"] for c in cs] if track else []
+    income_ids = {c["id"] for c in income}
     prev = money.month_add(month, -1)
     n = 0
+    if track and act in ("hold", "release"):
+        act = None
     if act == "copy":
-        for c in expense:
+        for c in expense + income:
             if not c["hidden"]:
                 amt = _budgeted(c["id"], prev)
                 if amt and not d["cats"][c["id"]]["budgeted"]:
@@ -780,13 +811,13 @@ def budget_action(month):
         flash("Copied last month's budget into %d categories." % n if n else "Nothing to copy: the categories "
               "budgeted last month already have amounts this month.")
     elif act == "average":
-        for c in expense:
+        for c in expense + income:
             if not c["hidden"] and not d["cats"][c["id"]]["budgeted"]:
-                avg = engine.average_spent(conn, bid(), c["id"], month)
+                avg = engine.average_spent(conn, bid(), c["id"], month, income=c["id"] in income_ids)
                 if avg:
                     engine.set_budgeted(conn, c["id"], month, avg)
                     n += 1
-        flash("Budgeted the 3-month average spending in %d categories." % n if n else
+        flash("Budgeted the 3-month average in %d categories." % n if n else
               "No empty categories had spending in the last 3 months.")
     elif act == "goals":
         for c in expense:
@@ -1640,6 +1671,12 @@ def settings_save():
         currency = f.get("currency") if f.get("currency") in money.CURRENCIES else budget()["currency"]
         conn.execute("UPDATE budgets SET name = ?, currency = ? WHERE id = ?", (name, currency, b))
         flash("Saved.")
+    elif act == "mode" and is_owner():
+        new = f.get("mode")
+        if new in engine.MODES and new != mode():
+            conn.execute("UPDATE budgets SET mode = ? WHERE id = ?", (new, b))
+            flash("%s is now %s. Everything you've budgeted is kept, so you can switch back any time." % (
+                budget()["name"], "a tracking budget" if new == "tracking" else "an envelope budget"))
     elif act == "invite" and is_owner():
         who = (f.get("who") or "").strip()[:120]
         if who:

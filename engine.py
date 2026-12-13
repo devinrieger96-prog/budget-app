@@ -32,9 +32,9 @@ FREQ_LABELS = dict(FREQUENCIES)
 
 # ---------- setting up ----------
 
-def new_budget(conn, name, currency, user_id, starter=True):
-    cur = conn.execute("INSERT INTO budgets (name, currency, created_by, created_at) VALUES (?,?,?,?)",
-                       (name, currency, user_id, now_iso()))
+def new_budget(conn, name, currency, user_id, starter=True, mode="envelope"):
+    cur = conn.execute("INSERT INTO budgets (name, currency, mode, created_by, created_at) VALUES (?,?,?,?,?)",
+                       (name, currency, mode if mode in MODES else "envelope", user_id, now_iso()))
     bid = cur.lastrowid
     conn.execute("INSERT INTO members (budget_id, user_id, role, added_at) VALUES (?,?,?,?)",
                  (bid, user_id, "owner", now_iso()))
@@ -201,9 +201,30 @@ def first_month(conn, bid):
     return min(months)
 
 
-def compute(conn, bid, upto):
+MODES = {
+    "envelope": ("Envelope budgeting",
+                 "Give every dollar you have a job. Money left in a category rolls into next month, and "
+                 "overspending comes out of what you have to budget next month."),
+    "tracking": ("Tracking budget",
+                 "Plan how much you expect to earn and spend each month, then see how you did. Each month "
+                 "starts fresh: nothing rolls over."),
+}
+
+
+def budget_mode(conn, bid):
+    r = conn.execute("SELECT mode FROM budgets WHERE id = ?", (bid,)).fetchone()
+    return r["mode"] if r and r["mode"] in MODES else "envelope"
+
+
+def compute(conn, bid, upto, mode=None):
     """Every month from the budget's first up to `upto`: {month: {...}} with each category's budgeted, spent,
-    carried in and available, and the month's To Budget."""
+    carried in and available, and the month's To Budget.
+
+    A tracking budget works month by month instead: what's budgeted is a plan, income categories get an
+    expected amount too, nothing carries over and there's no To Budget."""
+    mode = mode or budget_mode(conn, bid)
+    if mode == "tracking":
+        return _compute_tracking(conn, bid, upto)
     start = min(first_month(conn, bid), upto)
     groups = categories(conn, bid)
     income_ids = {c["id"] for g, cs in groups if g["is_income"] for c in cs}
@@ -245,10 +266,59 @@ def compute(conn, bid, upto):
         hold = holds.get(m, 0)
         available_funds = prev_tb + prev_hold + income
         tb = available_funds - prev_over - total_b - hold
-        out[m] = {"month": m, "cats": cats, "income": income, "budgeted": total_b, "spent": total_a,
-                  "available": total_bal, "overspent_prev": prev_over, "carried_tb": prev_tb + prev_hold,
-                  "available_funds": available_funds, "hold": hold, "to_budget": tb, "overspent": over}
+        out[m] = {"month": m, "mode": "envelope", "cats": cats, "income": income, "budgeted": total_b,
+                  "spent": total_a, "available": total_bal, "overspent_prev": prev_over,
+                  "carried_tb": prev_tb + prev_hold, "available_funds": available_funds, "hold": hold,
+                  "to_budget": tb, "overspent": over, "income_planned": 0}
         prev_tb, prev_hold, prev_over = tb, hold, over
+    return out
+
+
+def _activity(conn, bid, first, last):
+    out = {}
+    for r in conn.execute(
+            "SELECT t.category_id AS cid, substr(t.date, 1, 7) AS m, SUM(t.amount) AS s FROM transactions t "
+            "JOIN accounts a ON a.id = t.account_id WHERE t.budget_id = ? AND a.on_budget = 1 AND t.is_parent = 0 "
+            "AND t.category_id IS NOT NULL AND t.date BETWEEN ? AND ? GROUP BY 1, 2",
+            (bid, first + "-01", money.month_end(last).isoformat())):
+        out[(r["cid"], r["m"])] = r["s"] or 0
+    return out
+
+
+def _compute_tracking(conn, bid, upto):
+    """Months stand alone, so only the month asked for and the one before it (for quick amounts) are worked out."""
+    prev = money.month_add(upto, -1)
+    groups = categories(conn, bid)
+    activity = _activity(conn, bid, prev, upto)
+    budgeted = {}
+    for r in conn.execute("SELECT b.category_id AS cid, b.month AS m, b.amount FROM budgeted b JOIN categories c "
+                          "ON c.id = b.category_id WHERE c.budget_id = ? AND b.month IN (?, ?)", (bid, prev, upto)):
+        budgeted[(r["cid"], r["m"])] = r["amount"]
+    out = {}
+    for m in (prev, upto):
+        cats = {}
+        total_b = total_a = total_bal = over = income = planned_in = 0
+        for g, cs in groups:
+            for c in cs:
+                cid = c["id"]
+                b = budgeted.get((cid, m), 0)
+                a = activity.get((cid, m), 0)
+                if g["is_income"]:
+                    # Expected vs received: what's still to come in (negative once more arrived than expected).
+                    cats[cid] = {"budgeted": b, "spent": a, "carry": 0, "available": a - b}
+                    income += a
+                    planned_in += b
+                else:
+                    bal = b + a
+                    cats[cid] = {"budgeted": b, "spent": a, "carry": 0, "available": bal}
+                    total_b += b
+                    total_a += a
+                    total_bal += bal
+                    over += -bal if bal < 0 else 0
+        out[m] = {"month": m, "mode": "tracking", "cats": cats, "income": income, "income_planned": planned_in,
+                  "budgeted": total_b, "spent": total_a, "available": total_bal, "overspent_prev": 0,
+                  "carried_tb": 0, "available_funds": income, "hold": 0, "to_budget": 0, "overspent": over,
+                  "planned_saving": planned_in - total_b, "saved": income + total_a}
     return out
 
 
@@ -296,13 +366,14 @@ def set_budgeted(conn, cid, month, amount):
         conn.execute("DELETE FROM budgeted WHERE category_id = ? AND month = ?", (cid, month))
 
 
-def average_spent(conn, bid, cid, month, n=3):
-    """What the category spent on average over the n months before `month` (positive cents)."""
+def average_spent(conn, bid, cid, month, n=3, income=False):
+    """What the category spent (or, for income, received) on average over the n months before `month`
+    (positive cents)."""
     start = money.month_add(month, -n)
     s = conn.execute("SELECT COALESCE(SUM(t.amount), 0) FROM transactions t JOIN accounts a ON a.id = t.account_id "
                      "WHERE t.budget_id = ? AND t.category_id = ? AND a.on_budget = 1 AND t.is_parent = 0 "
                      "AND t.date >= ? AND t.date < ?", (bid, cid, start + "-01", month + "-01")).fetchone()[0]
-    return max(0, int(round(-s / n)))
+    return max(0, int(round((s if income else -s) / n)))
 
 
 # ---------- rules ----------
