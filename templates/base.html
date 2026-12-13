@@ -52,7 +52,7 @@
       {% endfor %}
       <a class="sidelabel" href="{{ url_for('accounts') }}"><span>Accounts</span><span class="num">{{ accts|selectattr('closed', 'equalto', 0)|sum(attribute='balance')|money }}</span></a>
       {% for a in accts if not a.closed %}
-      <a class="acct {{ 'on' if account is defined and account and account.id == a.id }}" href="{{ url_for('account', aid=a.id) }}">{{ acct_icon(a.kind) }}<span>{{ a.name }}</span><span class="bal {{ 'neg' if a.balance < 0 }}">{{ a.balance|money }}</span></a>
+      <a class="acct {{ 'on' if account is defined and account and account.id == a.id }}" href="{{ url_for('account', aid=a.id) }}" data-sideacct="{{ a.id }}">{{ acct_icon(a.kind) }}<span>{{ a.name }}</span><span class="bal {{ 'neg' if a.balance < 0 }}">{{ a.balance|money }}</span></a>
       {% else %}
       <a class="acct" href="{{ url_for('accounts') }}?add=1">{{ icon('plus') }}<span>Add an account</span></a>
       {% endfor %}
