@@ -369,6 +369,16 @@
   }
 
   // ---------- accounts: put them in your own order (arrows everywhere, dragging on a computer) ----------
+  // The sidebar's account list follows the Accounts page's order straight away.
+  var sideOrder = function () {
+    var side = $$('[data-sideacct]');
+    if (!side.length) return;
+    var parent = side[0].parentNode, after = side[side.length - 1].nextSibling;
+    $$('.acctline[data-acct]').forEach(function (l) {
+      var a = $('[data-sideacct="' + l.dataset.acct + '"]');
+      if (a) parent.insertBefore(a, after);
+    });
+  };
   $$('[data-acctgroup]').forEach(function (sec) {
     var btn = $('[data-reorder]', sec);
     if (!btn) return;
@@ -376,6 +386,7 @@
     var save = function () {
       post('/api/accounts/order', {ids: lines().map(function (l) { return +l.dataset.acct; })})
         .catch(function (err) { toast(err.message); });
+      sideOrder();
     };
     var refresh = function () {
       var all = lines();
