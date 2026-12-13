@@ -216,7 +216,8 @@
         try { openTx(JSON.parse(row.dataset.tx)); } catch (err) { /* bad data */ }
       }
     });
-    if (/[?&]add=1/.test(location.search)) openTx(null);
+    // ?add=1 opens a new transaction (the app shortcut), except on Accounts, where it means a new account.
+    if (/[?&]add=1/.test(location.search) && !document.getElementById("acctsheet")) openTx(null);
   }
 
   // Cleared ticks.
