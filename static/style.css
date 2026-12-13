@@ -133,8 +133,8 @@ a.tag:hover{background:var(--track);color:var(--text)}
 .sidebrand{display:flex;align-items:center;gap:12px;padding:4px 8px 18px;text-decoration:none;color:var(--text)}
 .sidebrand:hover{color:var(--text)}
 .logo.sm{width:40px;height:40px;border-radius:12px}
-.sidename{display:block;font:700 20px/1.1 "Space Grotesk",Inter,sans-serif;letter-spacing:-.01em}
-.sidesub{display:block;color:var(--muted);font-size:13px}
+/* Just the server name beside the logo, big, like the Books and Music apps */
+.sidename{display:block;min-width:0;font:700 23px/1.1 "Space Grotesk",Inter,sans-serif;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sidenav{display:flex;flex-direction:column;gap:2px;flex:1}
 .sidenav a,.sidenav button{display:flex;align-items:center;gap:13px;padding:10px 14px;border-radius:999px;color:var(--text);text-decoration:none;font:500 14px Inter,sans-serif;background:none;border:0;cursor:pointer;text-align:left;width:100%}
 .sidenav span:first-of-type{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

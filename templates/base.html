@@ -33,7 +33,7 @@
   <aside class="side">
     <a class="sidebrand" href="{{ url_for('home') }}">
       <span class="logo sm" aria-hidden="true">{{ logo(24) }}</span>
-      <span><span class="sidename">{{ app_name }}</span><span class="sidesub">Budget</span></span>
+      <span class="sidename">{{ app_name }}</span>
     </a>
     {% if my_budgets()|length > 1 %}
     <form class="switcher" method="post" data-switch>
@@ -105,10 +105,7 @@
   {% block header %}<header class="top">
     <a class="brand" href="{{ url_for('login') }}">
       <div class="logo" aria-hidden="true">{{ logo() }}</div>
-      <div>
-        <div class="brandname">{{ app_name }}</div>
-        <div class="brandsub">Budget</div>
-      </div>
+      <div class="brandname">{{ app_name }}</div>
     </a>
     {% if user %}
     <nav class="topright">
