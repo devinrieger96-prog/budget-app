@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, acct_icon with context %}
+{% from "_macros.html" import cat_options %}
+{% block title %}{{ account.name if account else 'Transactions' }} · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}{{ account.name if account else 'Transactions' }}{% endblock %}
+{% block contentclass %}widepage{% endblock %}
+{% block content %}
+{% set here = url_for('account', aid=account.id) if account else url_for('transactions') %}
+<div class="titlerow">
+  <div>
+    <h1>{{ account.name if account else 'All transactions' }}</h1>
+    {% if account %}<div class="muted small">{{ kind_labels[account.kind] }} · {{ 'In your budget' if account.on_budget else 'Tracking only' }}{% if account.closed %} · Closed{% endif %}</div>{% endif %}
+  </div>
+  <div class="btnrow">
+    {% if account %}
+    <a class="btn ghost" href="{{ url_for('account_import', aid=account.id) }}">{{ icon('upload') }}<span>Import</span></a>
+    <button type="button" class="btn ghost" data-open="#recsheet">{{ icon('check') }}<span>Reconcile</span></button>
+    <button type="button" class="btn ghost" data-open="#editacct" aria-label="Account settings">{{ icon('gear') }}</button>
+    {% else %}
+    <a class="btn ghost hidephone" href="{{ url_for('tx_export') }}">{{ icon('download') }}<span>Export CSV</span></a>
+    {% endif %}
+    <button type="button" class="btn hidephone" data-add>{{ icon('plus') }}<span>Add</span></button>
+  </div>
+</div>
+{% if account %}
+<div class="acctsum">
+  <div>Balance<b class="{{ 'neg' if account.balance < 0 }}">{{ account.balance|money }}</b></div>
+  <div>Cleared<b>{{ account.cleared|money }}</b></div>
+  <div>Not cleared yet<b>{{ (account.balance - account.cleared)|money }}</b></div>
+  {% if account.reconciled_at %}<div>Reconciled<b>{{ fmt_short(account.reconciled_at[:10]) }}</b></div>{% endif %}
+</div>
+{% endif %}
+<form class="toolbar" method="get" action="{{ here }}">
+  <label class="search"><span hidden>Search</span>{{ icon('search') }}<input type="search" name="q" value="{{ request.args.get('q', '') }}" placeholder="Search payee, category, notes or amount" enterkeyhint="search"></label>
+  {% if request.args.get('category') %}<input type="hidden" name="category" value="{{ request.args.get('category') }}">{% endif %}
+  {% if request.args.get('month') %}<input type="hidden" name="month" value="{{ request.args.get('month') }}">{% endif %}
+  <div class="filters">
+    <a class="chip {{ 'on' if request.args.get('uncategorized') }}" href="{{ here }}{{ '' if request.args.get('uncategorized') else '?uncategorized=1' }}">{{ icon('tag') }}Needs category</a>
+    <a class="chip {{ 'on' if request.args.get('uncleared') }}" href="{{ here }}{{ '' if request.args.get('uncleared') else '?uncleared=1' }}">Not cleared</a>
+  </div>
+</form>
+{% if filters %}<p class="u-up6 muted small">Showing {{ filters|join(', ') }} · <a href="{{ here }}">Show all</a></p>{% endif %}
+
+<form method="post" action="{{ url_for('tx_bulk') }}" data-bulkform>
+<input type="hidden" name="csrf" value="{{ csrf_token() }}">
+<input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">
+<div class="txlist {{ 'withbal' if account and not filters }}">
+  <div class="tx head"><span class="tsel"><input type="checkbox" data-selall aria-label="Select all"></span><span>Date</span><span>Payee</span><span>Category</span><span class="tnotes">{{ 'Notes' if account else 'Account' }}</span><span class="right">Amount</span><span></span>{% if account and not filters %}<span class="right tbal">Balance</span>{% endif %}</div>
+  {% set ns = namespace(day='') %}
+  {% for r in rows %}
+  {% if r.date != ns.day %}{% set ns.day = r.date %}<div class="txday">{{ fmt_day(r.date) }}</div>{% endif %}
+  <div class="tx" data-tx="{{ r.json }}">
+    <span class="tsel"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select"></span>
+    <span class="tdate">{{ fmt_short(r.date) }}</span>
+    <span class="tpayee">{{ r.display_payee or 'No payee' }}</span>
+    <span class="tcat {{ 'none' if r.needs_category }}">{{ r.display_category or ('Needs a category' if r.needs_category else '') }}</span>
+    <span class="tnotes">{{ r.notes if account else r.account_name }}</span>
+    <span class="tamt {{ 'amt-in' if r.amount > 0 }}">{{ r.amount|money(true) }}</span>
+    <span class="tclr">{% if r.reconciled %}<span class="clr lock" title="Reconciled">{{ icon('lock') }}</span>{% else %}<button type="button" class="clr {{ 'on' if r.cleared }}" data-clear="{{ r.id }}" title="{{ 'Cleared' if r.cleared else 'Not cleared' }}" aria-label="Cleared" aria-pressed="{{ 'true' if r.cleared else 'false' }}">{{ icon('check') }}</button>{% endif %}</span>
+    {% if account and not filters %}<span class="tbal">{{ r.running|money }}</span>{% endif %}
+    <span class="tsub">{% if r.needs_category %}<span class="none">Needs a category</span>{% else %}<span>{{ r.display_category }}</span>{% endif %}{% if not account %}<span>· {{ r.account_name }}</span>{% elif r.notes %}<span>· {{ r.notes }}</span>{% endif %}{% if account and not filters %}<span class="runbal">{{ r.running|money }}</span>{% endif %}</span>
+  </div>
+  {% else %}
+  <div class="u-b0 tile hero">
+    <div class="emptyart">{{ icon('list') }}</div>
+    <h2>{{ 'Nothing matches' if filters else 'No transactions yet' }}</h2>
+    <p class="muted">{% if filters %}Try another search.{% elif account %}Add one, or import a file from your bank (CSV, OFX, QFX or QIF).{% else %}Add one with the plus button, or import a file from your bank on an account's page.{% endif %}</p>
+  </div>
+  {% endfor %}
+</div>
+{% if more %}<p class="center"><a class="btn ghost" href="{{ here }}?{{ request.query_string.decode()|replace('limit=', 'x=') }}&limit={{ limit + 300 }}">Show More</a></p>{% endif %}
+<div class="bulk" data-bulk hidden>
+  <b data-bulkcount>0 selected</b>
+  <select name="category_id" aria-label="Category">{{ cat_options(blank='Move to category…') }}</select>
+  <button class="btn sm" name="action" value="category">Set Category</button>
+  <button class="btn ghost sm" name="action" value="cleared">Mark Cleared</button>
+  <button class="link danger" name="action" value="delete" data-confirm-click="Delete the selected transactions?">Delete</button>
+</div>
+</form>
+
+{% if account %}
+<dialog id="recsheet" class="sheet">
+  <form method="post" action="{{ url_for('account_reconcile', aid=account.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="sheethead"><h2>Reconcile {{ account.name }}</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <p class="muted">Check your cleared transactions against the bank. Type the balance your bank or statement shows today.</p>
+    <label>Bank balance<input name="balance" inputmode="decimal" value="{{ account.cleared|input }}" required></label>
+    <p class="muted small">Your cleared transactions add up to <b>{{ account.cleared|money }}</b>.</p>
+    <label class="check"><input type="checkbox" name="adjust" value="1"> If they're different, add an adjustment to match the bank</label>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Reconcile</button></div>
+  </form>
+</dialog>
+<dialog id="editacct" class="sheet">
+  <form method="post" action="{{ url_for('account_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="id" value="{{ account.id }}">
+    <div class="sheethead"><h2>Account settings</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <label>Name<input name="name" value="{{ account.name }}" maxlength="60" required></label>
+    <label>Type<select name="kind">{% for k, label in kinds %}<option value="{{ k }}" {{ 'selected' if k == account.kind }}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Note<input name="note" value="{{ account.note }}" maxlength="300" placeholder="Optional, e.g. the last 4 digits"></label>
+    <p class="muted small">{{ 'In your budget' if account.on_budget else 'Tracking only' }}. To change that, add a new account and move the transactions.</p>
+    <div class="sheetbtns">
+      {% if account.closed %}<button class="link" name="action" value="reopen">Reopen</button>{% else %}<button class="link" name="action" value="close">Close account</button>{% endif %}
+      <button class="link danger" name="action" value="delete" data-confirm-click="Delete {{ account.name }} and all its transactions? This can't be undone.">Delete</button>
+      <span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}

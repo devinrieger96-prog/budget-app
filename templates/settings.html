@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}Settings · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Settings{% endblock %}
+{% block content %}
+{% set b = budget() %}
+{% set me = current_user() %}
+<h1>Settings</h1>
+<section class="tile setcard">
+  <h2>{{ b.name }}</h2>
+  {% if is_owner() %}
+  <form method="post" action="{{ url_for('settings_save') }}" class="formstack">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="formgrid">
+      <label>Name<input name="name" value="{{ b.name }}" maxlength="60" required></label>
+      <label>Currency<select name="currency">{% for code, (sym, label) in currencies.items() %}<option value="{{ code }}" {{ 'selected' if code == b.currency }}>{{ label }} ({{ code }})</option>{% endfor %}</select></label>
+    </div>
+    <div><button class="btn" name="action" value="budget">Save</button></div>
+  </form>
+  {% else %}<p class="muted">Shared with you. Only the person who made it can rename it or share it.</p>{% endif %}
+</section>
+
+<section class="tile setcard" id="sharing">
+  <h2>Who can see it</h2>
+  <p class="muted">{% if people|length == 1 %}Only you. Share it with someone, like a partner, to budget together. They sign in with their own Plex account and see everything in this budget.{% else %}Everyone here sees and changes the whole budget.{% endif %}</p>
+  <ul class="rows">
+    {% for m in people %}
+    <li><img class="avatar" src="{{ avatar_url(m) }}" alt="">
+      <span class="rowmain">{{ m.username }}{% if m.id == me.id %} <span class="tag">You</span>{% endif %}{% if m.role == 'owner' %} <span class="tag">Owner</span>{% endif %}</span>
+      {% if is_owner() and m.id != me.id %}
+      <form method="post" action="{{ url_for('settings_save') }}" data-confirm="Stop sharing {{ b.name }} with {{ m.username }}?"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="user" value="{{ m.id }}"><button class="link danger" name="action" value="remove">Remove</button></form>
+      {% endif %}</li>
+    {% endfor %}
+    {% for i in pending %}
+    <li><span class="avatar blank"></span><span class="rowmain">{{ i.plex_user }} <span class="tag">Waiting</span></span>
+      {% if is_owner() %}<form method="post" action="{{ url_for('settings_save') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ i.id }}"><button class="link danger" name="action" value="uninvite">Cancel</button></form>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if is_owner() %}
+  <form method="post" action="{{ url_for('settings_save') }}" class="rowform">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input name="who" maxlength="120" placeholder="Their Plex username or email" aria-label="Plex username or email" required autocapitalize="off" spellcheck="false">
+    <button class="btn" name="action" value="invite">{{ icon('people') }}Share</button>
+  </form>
+  {% else %}
+  <form method="post" action="{{ url_for('settings_save') }}" data-confirm="Leave {{ b.name }}? You won't see it any more."><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn ghost" name="action" value="leave">Leave This Budget</button></form>
+  {% endif %}
+</section>
+
+<section class="tile setcard">
+  <h2>Your budgets</h2>
+  <ul class="rows">
+    {% for x in my_budgets() %}
+    <li><span class="rowmain">{{ x.name }}{% if x.id == b.id %} <span class="tag">Open</span>{% endif %}{% if x.people > 1 %} <span class="tag">Shared</span>{% endif %}</span>
+      {% if x.id != b.id %}<form method="post" action="{{ url_for('budget_open', b=x.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn ghost sm">Open</button></form>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  <p class="u-mt12"><a class="btn ghost" href="{{ url_for('welcome', new=1) }}">{{ icon('plus') }}Start Another Budget</a></p>
+</section>
+
+<section class="tile setcard" id="colour">
+  <h2>App colour</h2>
+  <p class="muted">Changes the colour of buttons, highlights and the app icon. It's saved to your account, so it follows you to your other devices.</p>
+  <div class="swatches" role="radiogroup" aria-label="App colour" data-swatches>
+    {% for c in colors %}<button type="button" class="swatch c-{{ c }}{% if c == theme %} on{% endif %}" value="{{ c }}" role="radio" aria-checked="{{ 'true' if c == theme else 'false' }}" aria-label="{{ c|capitalize }}" title="{{ c|capitalize }}">{{ icon('check') }}</button>{% endfor %}
+  </div>
+</section>
+
+<section class="tile setcard">
+  <h2>Your data</h2>
+  <p class="muted">Download every transaction in this budget as a spreadsheet. The server also keeps a backup of everything each night.</p>
+  <a class="btn ghost" href="{{ url_for('tx_export') }}">{{ icon('download') }}Download CSV</a>
+</section>
+
+{% if is_owner() %}
+<section class="tile setcard danger-zone">
+  <h2>Delete this budget</h2>
+  <p class="muted">Deletes {{ b.name }} with every account and transaction in it{% if people|length > 1 %}, for everyone it's shared with{% endif %}. This can't be undone.</p>
+  <form method="post" action="{{ url_for('settings_save') }}" class="rowform">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input name="confirm" placeholder="Type {{ b.name }} to confirm" aria-label="Type the budget's name to confirm" autocomplete="off">
+    <button class="btn danger" name="action" value="delete">Delete</button>
+  </form>
+</section>
+{% endif %}
+<form method="post" action="{{ url_for('logout') }}" class="showphone"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="u-w100 btn ghost">{{ icon('out') }}Sign Out</button></form>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Manage · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Manage{% endblock %}
+{% block content %}
+<h1>Manage</h1>
+<div class="stats">
+  <div class="tile stat"><div class="statlabel">People</div><div class="statnum">{{ people|length }}</div></div>
+  <div class="tile stat"><div class="statlabel">Budgets</div><div class="statnum">{{ counts.budgets }}</div></div>
+  <div class="tile stat"><div class="statlabel">Shared budgets</div><div class="statnum">{{ counts.shared }}</div></div>
+  <div class="tile stat"><div class="statlabel">Transactions</div><div class="statnum">{{ '{:,}'.format(counts.tx) }}</div></div>
+</div>
+<p class="muted small">{% if not allow_friends %}Only you can sign in (ALLOW_FRIENDS is false).{% elif beta %}Closed beta: only friends on the invite app's Budget list can sign in.{% else %}Anyone with access to your Plex server can sign in.{% endif %} Budgets are private: this page shows how many there are, never what's in them.</p>
+<section class="tile">
+  <h2>People</h2>
+  <div class="table"><table>
+    <thead><tr><th>Person</th><th>Budgets</th><th>Last sign-in</th></tr></thead>
+    <tbody>{% for p in people %}<tr>
+      <td><div class="who"><img class="avatar" src="{{ avatar_url(p) }}" alt="">{{ p.username }}{% if p.is_admin %} <span class="tag">Owner</span>{% endif %}</div></td>
+      <td>{{ p.budgets }}</td>
+      <td class="muted">{{ (p.last_login or '')[:10] }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+<section class="tile" id="backups">
+  <div class="head"><h2>Backups</h2>
+  <form method="post" action="{{ url_for('admin_backup') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="adminbtn">Back Up Now</button></form></div>
+  {% if backup.error %}<p class="small errtext">The last backup failed: {{ backup.error }}</p>{% endif %}
+  {% if backup_ago %}<p class="small">Last backup {{ backup_ago }} ({{ (backup.size / 1024)|round(0)|int }} KB). {{ backup.count }} daily copies kept in <code>{{ backup.path.rsplit('/', 1)[0] }}</code>.</p>
+  {% else %}<p class="small muted">No backup yet. The first one is made a couple of minutes after the app starts, then once a day.</p>{% endif %}
+  <p class="muted small">To restore one: stop the container, copy the backup over <code>/config/budget.db</code>, then start it again.</p>
+</section>
+<section class="tile" id="notifications">
+  <h2>Phone notifications</h2>
+  {% if pushover_on %}
+  <p class="muted small">Errors in this app are sent to your phone through Pushover. You can also get alerts about your own budgets:</p>
+  <form method="post" action="{{ url_for('admin_alerts') }}" class="u-tight formstack">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label class="check"><input type="checkbox" name="bills" value="1" {{ 'checked' if 'bills' in alerts }}> A bill is due tomorrow</label>
+    <label class="check"><input type="checkbox" name="overspent" value="1" {{ 'checked' if 'overspent' in alerts }}> A category goes over budget</label>
+    <label class="check"><input type="checkbox" name="auto" value="1" {{ 'checked' if 'auto' in alerts }}> A bill was added automatically</label>
+    <div><button class="btn sm">Save Alerts</button></div>
+  </form>
+  <form method="post" action="{{ url_for('test_alert') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="btn ghost">Send a test notification</button>
+  </form>
+  {% else %}
+  <p class="muted small">Not set up. Set <code>PUSHOVER_USER_KEY</code> and <code>PUSHOVER_APP_TOKEN</code> on the container to get errors from this app, and alerts about your budgets, on your phone.</p>
+  {% endif %}
+</section>
+{% endblock %}

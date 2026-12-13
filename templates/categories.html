@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% from "_macros.html" import cat_options %}
+{% block title %}Categories · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Categories{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>Categories</h1><button type="button" class="btn ghost" data-open="#groupsheet">{{ icon('plus') }}New Group</button></div>
+<p class="lead">Groups keep the budget tidy. Set a goal on a category and the budget shows how close you are, and <b>Fill up to goals</b> budgets it for you.</p>
+{% for g, cats in category_tree() %}
+<section class="tile">
+  <div class="head">
+    <h2>{{ g.name }}{% if g.is_income %} <span class="tag">Income</span>{% endif %}{% if g.hidden %} <span class="tag">Hidden</span>{% endif %}</h2>
+    <form method="post" action="{{ url_for('category_save') }}" class="u-g2 btnrow">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ g.id }}">
+      <button class="iconbtn" name="action" value="up_group" aria-label="Move group up">{{ icon('up') }}</button>
+      <button class="iconbtn" name="action" value="down_group" aria-label="Move group down">{{ icon('down') }}</button>
+      <details class="menu"><summary class="iconbtn" aria-label="Group options">{{ icon('more') }}</summary>
+        <div class="menulist">
+          <button type="button" data-rename="{{ g.id }}" data-current="{{ g.name }}">{{ icon('edit') }}Rename</button>
+          {% if not g.is_income %}<button name="action" value="hide_group">{{ icon('grid') }}{{ 'Show' if g.hidden else 'Hide' }} on the budget</button>{% endif %}
+          <button name="action" value="delete_group" class="danger" data-confirm-click="Delete the group {{ g.name }}?">{{ icon('trash') }}Delete group</button>
+        </div></details>
+    </form>
+  </div>
+  {% for c in cats %}
+  <div class="catrow" id="c{{ c.id }}">
+    <button type="button" class="plainbtn grow rowmain" data-editcat='{{ {"id": c.id, "name": c.name, "group": c.group_id, "hidden": c.hidden, "carry": c.carry_negative, "goal_type": c.goal_type, "goal_amount": c.goal_amount|input, "goal_month": c.goal_month or "", "note": c.note, "income": g.is_income, "count": counts.get(c.id, 0)}|tojson }}'>
+      {{ c.name }}{% if c.hidden %} <span class="tag">Hidden</span>{% endif %}
+      <span class="rowsub muted small">{% if c.goal_type == 'monthly' %}Goal: {{ c.goal_amount|money }} a month{% elif c.goal_type == 'by_date' %}Goal: {{ c.goal_amount|money }} by {{ money.month_name(c.goal_month) if c.goal_month else '?' }}{% elif c.goal_type == 'balance' %}Goal: keep {{ c.goal_amount|money }} available{% endif %}{% if c.carry_negative %}{{ ' · ' if c.goal_type }}Overspending carries over{% endif %}{% if not c.goal_type and not c.carry_negative %}{{ counts.get(c.id, 0) }} transaction{{ 's' if counts.get(c.id, 0) != 1 }}{% endif %}</span>
+    </button>
+    <form method="post" action="{{ url_for('category_save') }}" class="u-g2 btnrow">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ c.id }}">
+      <button class="iconbtn" name="action" value="up" aria-label="Move up" {{ 'disabled' if loop.first }}>{{ icon('up') }}</button>
+      <button class="iconbtn" name="action" value="down" aria-label="Move down" {{ 'disabled' if loop.last }}>{{ icon('down') }}</button>
+    </form>
+  </div>
+  {% endfor %}
+  <form method="post" action="{{ url_for('category_save') }}" class="rowform">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="group" value="{{ g.id }}">
+    <input name="name" maxlength="60" placeholder="New category in {{ g.name }}" aria-label="New category name" required>
+    <button class="btn ghost" name="action" value="add">{{ icon('plus') }}Add</button>
+  </form>
+</section>
+{% endfor %}
+
+<dialog id="groupsheet" class="sheet">
+  <form method="post" action="{{ url_for('category_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="sheethead"><h2>New group</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <label>Name<input name="name" maxlength="60" placeholder="e.g. Kids, Car, Savings goals" required></label>
+    <label class="check"><input type="checkbox" name="income" value="1"> It's for income</label>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="add_group">Add Group</button></div>
+  </form>
+</dialog>
+<dialog id="renamesheet" class="sheet">
+  <form method="post" action="{{ url_for('category_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="">
+    <div class="sheethead"><h2>Rename group</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <label>Name<input name="name" maxlength="60" required></label>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="rename_group">Save</button></div>
+  </form>
+</dialog>
+<dialog id="editcat" class="sheet wide">
+  <form method="post" action="{{ url_for('category_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="">
+    <div class="sheethead"><h2>Edit category</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="formgrid">
+      <label>Name<input name="name" maxlength="60" required></label>
+      <label>Group<select name="group">{% for g, cats in category_tree() %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select></label>
+    </div>
+    <div data-expenseonly class="formstack">
+      <label>Goal<select name="goal_type" data-goaltype><option value="">No goal</option><option value="monthly">Budget a set amount each month</option><option value="by_date">Save up a total by a month</option><option value="balance">Keep at least this much available</option></select></label>
+      <div class="formgrid" data-goalfields>
+        <label>Amount<input name="goal_amount" inputmode="decimal" placeholder="0.00"></label>
+        <label data-goalmonth>By<input type="month" name="goal_month" placeholder="2027-06"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="carry_negative" value="1"> Carry overspending into next month (instead of taking it from To Budget)</label>
+    </div>
+    <label class="check"><input type="checkbox" name="hidden" value="1"> Hide it on the budget</label>
+    <label>Note<input name="note" maxlength="300" placeholder="Optional"></label>
+    <details class="more"><summary>{{ icon('right') }}Delete this category</summary>
+      <div class="rowform"><select name="move_to" aria-label="Move its transactions to">{{ cat_options(blank='Leave its transactions without a category') }}</select>
+      <button class="btn danger" name="action" value="delete" formnovalidate data-confirm-click="Delete this category?">Delete</button></div>
+      <p class="muted small">Pick a category to move its transactions and budgeted money to.</p>
+    </details>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="edit">Save</button></div>
+  </form>
+</dialog>
+{% endblock %}

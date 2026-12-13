@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, acct_icon with context %}
+{% block title %}Accounts · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Accounts{% endblock %}
+{% block content %}
+{% set accts = accounts_list() %}
+<div class="titlerow">
+  <h1>Accounts</h1>
+  <div class="btnrow"><a class="btn ghost hidephone" href="{{ url_for('transactions') }}">{{ icon('list') }}All Transactions</a><button type="button" class="btn" data-open="#acctsheet" {{ 'data-autoopen' if request.args.get('add') or not accts }}>{{ icon('plus') }}Add Account</button></div>
+</div>
+<div class="stats">
+  <div class="tile stat"><div class="statlabel">Net worth</div><div class="statnum num {{ 'neg' if on_total + off_total < 0 }}">{{ (on_total + off_total)|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">In your budget</div><div class="statnum num">{{ on_total|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Tracking only</div><div class="statnum num">{{ off_total|money }}</div></div>
+</div>
+<a class="notice-plain notice showphone" href="{{ url_for('transactions') }}">{{ icon('list') }}<span class="grow">All transactions</span>{% if uncategorized() %}<span class="count warn">{{ uncategorized() }} to categorize</span>{% endif %}{{ icon('right') }}</a>
+{% for title, sub, items in [('In your budget', 'Money you spend from: chequing, savings, credit cards, cash.', accts|selectattr('on_budget')|rejectattr('closed')|list),
+                             ('Tracking only', "Counted in your net worth but not budgeted: investments, loans, a mortgage.", accts|rejectattr('on_budget')|rejectattr('closed')|list),
+                             ('Closed', '', accts|selectattr('closed')|list)] if items or title == 'In your budget' %}
+<section class="tile acctgroup">
+  <h2>{{ title }}<span class="num">{{ items|sum(attribute='balance')|money }}</span></h2>
+  {% if sub %}<p class="u-up6 muted small">{{ sub }}</p>{% endif %}
+  {% for a in items %}
+  <a class="acctrow" href="{{ url_for('account', aid=a.id) }}">
+    <span class="acctic">{{ acct_icon(a.kind) }}</span>
+    <span class="grow"><b>{{ a.name }}</b><span class="muted small">{{ kind_labels[a.kind] }}{% if a.balance != a.cleared %} · {{ a.cleared|money }} cleared{% endif %}</span></span>
+    <span class="num {{ 'neg' if a.balance < 0 }}">{{ a.balance|money }}</span>
+  </a>
+  {% else %}
+  <p class="muted">No accounts yet. Add the chequing account you get paid into first.</p>
+  {% endfor %}
+</section>
+{% endfor %}
+
+<dialog id="acctsheet" class="sheet">
+  <form method="post" action="{{ url_for('account_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="sheethead"><h2>Add an account</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <label>Name<input name="name" maxlength="60" placeholder="e.g. Chequing, Visa, Savings" required autocapitalize="words"></label>
+    <label>Type<select name="kind" data-kind>{% for k, label in kinds %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+    <div class="seg" role="radiogroup" aria-label="Budget">
+      <label><input type="radio" name="on_budget" value="1" checked>In my budget</label>
+      <label><input type="radio" name="on_budget" value="0">Tracking only</label>
+    </div>
+    <div class="formgrid">
+      <label>Balance today<input name="balance" inputmode="decimal" placeholder="0.00"></label>
+      <label>As of<input type="date" name="date" value="{{ today.isoformat() }}"></label>
+    </div>
+    <label class="check" data-owing hidden><input type="checkbox" name="owing" value="1" checked> This is what I owe</label>
+    <p class="muted small">The balance becomes the account's first transaction. For an account in your budget it's money to budget.</p>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Add Account</button></div>
+  </form>
+</dialog>
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% from "_macros.html" import cat_options %}
+{% block title %}Payees · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Payees{% endblock %}
+{% block content %}
+<h1>Payees</h1>
+<p class="lead">Rename a payee to tidy up what the bank calls it. Give it the name of another payee to merge the two. Its category is filled in when you pick it.</p>
+<form class="toolbar" data-nosubmit><label class="search">{{ icon('search') }}<input type="search" data-filter=".payeerow" placeholder="Find a payee"></label></form>
+<section class="tile">
+  {% for p in rows %}
+  <div class="catrow payeerow" data-text="{{ p.name|lower }}">
+    <button type="button" class="plainbtn grow rowmain" data-editpayee='{{ {"id": p.id, "name": p.name, "category": p.category_id}|tojson }}'>{{ p.name }}
+      <span class="rowsub muted small">{{ p.n }} transaction{{ 's' if p.n != 1 }}{% if p.last %} · last {{ fmt_short(p.last) }}{% endif %}{% if p.category_name %} · {{ p.category_name }}{% endif %}</span></button>
+    <a class="iconbtn" href="{{ url_for('transactions', q=p.name) }}" aria-label="Transactions">{{ icon('list') }}</a>
+    <a class="iconbtn" href="{{ url_for('rules', payee=p.name, category=p.category_id or '') }}" aria-label="Make a rule">{{ icon('wand') }}</a>
+  </div>
+  {% else %}<p class="muted">No payees yet. They're added as you add transactions.</p>{% endfor %}
+</section>
+<dialog id="payeesheet" class="sheet">
+  <form method="post" action="{{ url_for('payee_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="">
+    <div class="sheethead"><h2>Edit payee</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <label>Name<input name="name" maxlength="120" list="payeelist" required></label>
+    <label>Usual category<select name="category_id">{{ cat_options(blank='None') }}</select></label>
+    <div class="sheetbtns"><button class="link danger" name="action" value="delete" data-confirm-click="Delete this payee?">Delete</button><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="save">Save</button></div>
+  </form>
+</dialog>
+{% endblock %}

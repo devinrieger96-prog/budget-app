@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}Start a budget · {{ app_name }}{% endblock %}
+{% block content %}
+<section>
+  <h1>Start a budget</h1>
+  <p class="lead">Your budget is private to you. You can share it with someone later, like a partner, from Settings.</p>
+</section>
+{% for inv in invites %}
+<section class="tile">
+  <h2>{{ inv.inviter or 'Someone' }} shared a budget with you</h2>
+  <p class="muted">Open <b>{{ inv.budget_name }}</b> to work on it together.</p>
+  <form method="post" action="{{ url_for('invite_answer', iid=inv.id) }}" class="btnrow">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="btn" name="action" value="accept">Open {{ inv.budget_name }}</button>
+    <button class="btn ghost" name="action" value="decline">No Thanks</button>
+  </form>
+</section>
+{% endfor %}
+<section class="tile">
+  <h2>A new budget</h2>
+  <form method="post" class="formstack">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>Name<input name="name" maxlength="60" placeholder="{{ current_user().username }}'s budget" value=""></label>
+    <label>Currency<select name="currency">{% for code, (sym, label) in currencies.items() %}<option value="{{ code }}">{{ label }} ({{ code }})</option>{% endfor %}</select></label>
+    <label>Categories<select name="starter"><option value="1">Start with common ones (rent, groceries, eating out…)</option><option value="0">Start empty, I'll add my own</option></select></label>
+    <div><button class="btn">Start Budget</button></div>
+  </form>
+</section>
+<section class="tile">
+  <h2>Moving from Actual Budget?</h2>
+  <p class="muted">Bring everything across: accounts, categories, transactions, what you budgeted each month and your rules. In Actual, open <b>Settings</b>, choose <b>Export data</b>, then pick the .zip it gives you here. Actual isn't changed.</p>
+  <form method="post" action="{{ url_for('import_actual') }}" enctype="multipart/form-data" class="formstack" data-busy="Bringing it over…">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="formgrid">
+      <label>Name<input name="name" maxlength="60" placeholder="Budget from Actual"></label>
+      <label>Currency<select name="currency">{% for code, (sym, label) in currencies.items() %}<option value="{{ code }}">{{ label }} ({{ code }})</option>{% endfor %}</select></label>
+    </div>
+    <label>Actual export (.zip)<input type="file" name="file" accept=".zip,.sqlite" required></label>
+    <div><button class="btn ghost">{{ icon('upload') }}Bring It Over</button></div>
+  </form>
+</section>
+{% endblock %}

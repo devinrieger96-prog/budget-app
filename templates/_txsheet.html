@@ -1,0 +1,42 @@
+{% from "_macros.html" import cat_options, acct_options %}
+{# Add or edit a transaction. app.js fills it in from a row's data-tx. #}
+<dialog id="txsheet" class="sheet wide" aria-labelledby="txtitle">
+  <form method="post" action="{{ url_for('tx_save') }}" id="txform" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="id" value="">
+    <input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">
+    <div class="sheethead"><h2 id="txtitle">Add a transaction</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <p class="notice" data-reconciled hidden>{{ icon('lock') }}<span>This one's reconciled with the bank. Changing it may put the account out of step.</span></p>
+    <div class="seg" role="radiogroup" aria-label="Kind">
+      <label><input type="radio" name="kind" value="out" checked>Money out</label>
+      <label><input type="radio" name="kind" value="in">Money in</label>
+      <label><input type="radio" name="kind" value="transfer">Transfer</label>
+    </div>
+    <div class="bigamt"><input name="amount" inputmode="decimal" placeholder="{{ money.symbol(budget().currency) }}0.00" aria-label="Amount" required></div>
+    <div class="formgrid">
+      <label><span data-fromlabel>Account</span><select name="account_id" required>{{ acct_options(account.id if account is defined and account else none) }}</select></label>
+      <label>Date<input type="date" name="date" value="" required></label>
+      <label data-payee>Payee<input name="payee" list="payeelist" maxlength="120" placeholder="Who was it?" autocapitalize="words"></label>
+      <label data-to hidden>To account<select name="to_account">{{ acct_options(blank='Pick an account') }}</select></label>
+      <label data-cat>Category<select name="category_id">{{ cat_options() }}</select></label>
+    </div>
+    <div class="splits" data-splits hidden>
+      <div class="head"><h3 class="u-m0">Split</h3><span class="muted splitleft" data-splitleft></span></div>
+      <div data-splitrows></div>
+      <button type="button" class="u-start chip" data-addsplit>{{ icon('plus') }}Add a line</button>
+    </div>
+    <template id="splittpl"><div class="splitrow"><select name="split_category" aria-label="Category">{{ cat_options() }}</select><input name="split_amount" inputmode="decimal" placeholder="0.00" aria-label="Amount"><button type="button" class="iconbtn" data-rmsplit aria-label="Remove line">{{ icon('x') }}</button><input type="hidden" name="split_notes" value=""></div></template>
+    <label>Notes<input name="notes" maxlength="500" placeholder="Optional"></label>
+    <p class="muted small" data-imported hidden></p>
+    <div class="sheetbtns">
+      <label class="u-mh0 check"><input type="checkbox" name="cleared" value="1"> Cleared</label>
+      <button type="button" class="link" data-splitbtn>{{ icon('split', 'ic tiny') }} Split</button>
+      <span class="grow"></span>
+      <button type="submit" class="link danger" name="action" value="delete" data-delete hidden formnovalidate data-confirm-click="Delete this transaction?">Delete</button>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button class="btn" name="action" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+<datalist id="payeelist">{% for p in payee_names() %}<option value="{{ p }}">{% endfor %}</datalist>
+<script type="application/json" id="payeecats">{{ payee_categories()|tojson }}</script>

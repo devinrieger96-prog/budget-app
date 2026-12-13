@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}More · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}More{% endblock %}
+{% block content %}
+{% if my_budgets()|length > 1 %}
+<section class="tile">
+  <h3 class="u-mt0">Budget</h3>
+  <form method="post" data-switch><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <select aria-label="Budget" data-switchsel>{% for x in my_budgets() %}<option value="{{ url_for('budget_open', b=x.id) }}" {{ 'selected' if x.id == budget().id }}>{{ x.name }}</option>{% endfor %}</select></form>
+</section>
+{% endif %}
+<section class="tile morelist">
+  <a href="{{ url_for('transactions') }}">{{ icon('list') }}All transactions{% if uncategorized() %}<span class="count">{{ uncategorized() }}</span>{% endif %}</a>
+  <a href="{{ url_for('bills') }}">{{ icon('calendar') }}Bills and paycheques{% if due_bills() %}<span class="count">{{ due_bills() }}</span>{% endif %}</a>
+  <a href="{{ url_for('rules') }}">{{ icon('wand') }}Rules</a>
+  <a href="{{ url_for('categories') }}">{{ icon('tag') }}Categories and goals</a>
+  <a href="{{ url_for('payees') }}">{{ icon('user') }}Payees</a>
+</section>
+<section class="tile morelist">
+  <a href="{{ url_for('settings') }}">{{ icon('gear') }}Settings and sharing</a>
+  {% if current_user().is_admin %}<a href="{{ url_for('admin') }}">{{ icon('shield') }}Manage</a>{% endif %}
+  <a href="{{ support_url }}">{{ icon('help') }}Support</a>
+  <button type="button" data-install hidden>{{ icon('download') }}Install the app</button>
+</section>
+<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="u-w100 btn ghost">{{ icon('out') }}Sign Out</button></form>
+{% endblock %}

@@ -1,0 +1,124 @@
+{% from "_icons.html" import icon, logo, acct_icon with context %}<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Budget">
+<link rel="manifest" href="{{ url_for('manifest') }}">
+<link rel="apple-touch-icon" href="{{ asset('icons/glass/' ~ theme ~ '-apple.png') }}">
+<meta name="robots" content="noindex, nofollow">
+<title>{% block title %}Budget · {{ app_name }}{% endblock %}</title>
+<link rel="icon" href="{{ theme_icon }}" type="image/svg+xml" id="favicon">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ asset('style.css') }}">
+<script src="{{ asset('app.js') }}" defer></script>
+{% block head %}{% endblock %}
+{% if current_user() %}<link rel="stylesheet" href="{{ asset('install.css') }}">
+<script src="{{ asset('install.js') }}" data-app="Budget" data-icon="{{ asset('icons/glass/' ~ theme ~ '-apple.png') }}" defer></script>{% endif %}
+</head>
+{% set user = current_user() %}
+{% set b = budget() if user else none %}
+<body data-csrf="{{ csrf_token() }}" data-who="{{ who_stamp() }}" {% if b %}data-symbol="{{ money.symbol(b.currency) }}"{% endif %}>
+{% if user and b %}
+{% set accts = accounts_list() %}
+{% set nav = [('budget_month','budget','Budget','envelope', {'month': money.this_month()}), ('transactions','transactions','Transactions','list', {}),
+              ('reports','reports','Reports','chart', {}), ('bills','bills','Bills','calendar', {}), ('rules','rules','Rules','wand', {})] %}
+<div class="shell">
+  <aside class="side">
+    <a class="sidebrand" href="{{ url_for('home') }}">
+      <span class="logo sm" aria-hidden="true">{{ logo(24) }}</span>
+      <span><span class="sidename">{{ app_name }}</span><span class="sidesub">Budget</span></span>
+    </a>
+    {% if my_budgets()|length > 1 %}
+    <form class="switcher" method="post" data-switch>
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <select aria-label="Budget" data-switchsel>
+        {% for x in my_budgets() %}<option value="{{ url_for('budget_open', b=x.id) }}" {{ 'selected' if x.id == b.id }}>{{ x.name }}{% if x.people > 1 %} (shared){% endif %}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+    <button type="button" class="btn sideadd" data-add>{{ icon('plus') }}Add Transaction</button>
+    <nav class="sidenav" aria-label="Sections">
+      {% for ep, key, label, ic, args in nav %}
+      <a class="{{ 'on' if page == key }}" href="{{ url_for(ep, **args) }}">{{ icon(ic) }}<span>{{ label }}</span>
+        {% if key == 'transactions' and uncategorized() %}<span class="count warn" title="Need a category">{{ uncategorized() }}</span>{% endif %}
+        {% if key == 'bills' and due_bills() %}<span class="count" title="Due">{{ due_bills() }}</span>{% endif %}</a>
+      {% endfor %}
+      <a class="sidelabel" href="{{ url_for('accounts') }}"><span>Accounts</span><span class="num">{{ accts|selectattr('closed', 'equalto', 0)|sum(attribute='balance')|money }}</span></a>
+      {% for a in accts if not a.closed %}
+      <a class="acct {{ 'on' if account is defined and account and account.id == a.id }}" href="{{ url_for('account', aid=a.id) }}">{{ acct_icon(a.kind) }}<span>{{ a.name }}</span><span class="bal {{ 'neg' if a.balance < 0 }}">{{ a.balance|money }}</span></a>
+      {% else %}
+      <a class="acct" href="{{ url_for('accounts') }}?add=1">{{ icon('plus') }}<span>Add an account</span></a>
+      {% endfor %}
+      <div class="navgap"></div>
+      <a class="{{ 'on' if page == 'categories' }}" href="{{ url_for('categories') }}">{{ icon('tag') }}<span>Categories</span></a>
+      <a class="{{ 'on' if page == 'payees' }}" href="{{ url_for('payees') }}">{{ icon('user') }}<span>Payees</span></a>
+      <a class="{{ 'on' if page == 'settings' }}" href="{{ url_for('settings') }}">{{ icon('gear') }}<span>Settings</span></a>
+      {% if user.is_admin %}<a class="{{ 'on' if page == 'admin' }}" href="{{ url_for('admin') }}">{{ icon('shield') }}<span>Manage</span></a>{% endif %}
+      <a href="{{ support_url }}">{{ icon('help') }}<span>Support</span></a>
+      <button type="button" data-install hidden>{{ icon('download') }}<span>Install app</span></button>
+    </nav>
+    <form method="post" action="{{ url_for('logout') }}" class="sideuser">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <img src="{{ avatar_url(user) }}" alt="">
+      <span class="sideusername">{{ user.username }}</span>
+      <button class="link" title="Sign out">Sign Out</button>
+    </form>
+  </aside>
+  <div class="main">
+    <header class="mtop">
+      <a class="brand" href="{{ url_for('home') }}">
+        <div class="logo" aria-hidden="true">{{ logo(24) }}</div>
+        <div><div class="brandname">{% block mtitle %}Budget{% endblock %}</div>{% if my_budgets()|length > 1 %}<div class="brandsub">{{ b.name }}</div>{% endif %}</div>
+      </a>
+      <div class="mtopright">
+        {% block mactions %}{% endblock %}
+        <a class="iconbtn" href="{{ url_for('settings') }}" aria-label="Settings"><img class="avatar" src="{{ avatar_url(user) }}" alt=""></a>
+      </div>
+    </header>
+    <main class="content {% block contentclass %}{% endblock %}">
+      {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash" role="status">{{ m }}</div>{% endfor %}{% endwith %}
+      {% for inv in my_invites() %}
+      <div class="notice info">{{ icon('people') }}<span class="grow">{{ inv.inviter or 'Someone' }} shared <b>{{ inv.budget_name }}</b> with you.</span>
+        <form method="post" action="{{ url_for('invite_answer', iid=inv.id) }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn sm" name="action" value="accept">Open it</button> <button class="link" name="action" value="decline">No thanks</button></form></div>
+      {% endfor %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+  <nav class="tabbar" aria-label="Sections">
+    <a class="{{ 'on' if page == 'budget' }}" href="{{ url_for('budget_month', month=money.this_month()) }}">{{ icon('envelope') }}<span>Budget</span></a>
+    <a class="{{ 'on' if page in ('accounts', 'account', 'transactions') }}" href="{{ url_for('accounts') }}">{{ icon('bank') }}<span>Accounts</span>{% if uncategorized() %}<span class="count">{{ uncategorized() }}</span>{% endif %}</a>
+    <button type="button" class="addtab" data-add aria-label="Add a transaction"><span>{{ icon('plus') }}</span></button>
+    <a class="{{ 'on' if page == 'reports' }}" href="{{ url_for('reports') }}">{{ icon('chart') }}<span>Reports</span></a>
+    <a class="{{ 'on' if page in ('more', 'bills', 'rules', 'payees', 'categories', 'settings', 'admin') }}" href="{{ url_for('more') }}">{{ icon('grid') }}<span>More</span>{% if due_bills() %}<span class="count">{{ due_bills() }}</span>{% endif %}</a>
+  </nav>
+</div>
+{% include "_txsheet.html" %}
+{% else %}
+<div class="page narrow">
+  {% block header %}<header class="top">
+    <a class="brand" href="{{ url_for('login') }}">
+      <div class="logo" aria-hidden="true">{{ logo() }}</div>
+      <div>
+        <div class="brandname">{{ app_name }}</div>
+        <div class="brandsub">Budget</div>
+      </div>
+    </a>
+    {% if user %}
+    <nav class="topright">
+      <form method="post" action="{{ url_for('logout') }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="adminbtn" title="Sign out"><img src="{{ avatar_url(user) }}" alt="">Sign Out</button></form>
+    </nav>
+    {% endif %}
+  </header>{% endblock %}
+  {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash" role="status">{{ m }}</div>{% endfor %}{% endwith %}
+  {% block plain %}{{ self.content() }}{% endblock %}
+</div>
+{% endif %}
+</body>
+</html>

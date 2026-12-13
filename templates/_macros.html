@@ -1,0 +1,12 @@
+{# A category picker: groups as headings, income at the end. #}
+{% macro cat_options(selected=none, income=true, blank='Pick a category') %}
+<option value="">{{ blank }}</option>
+{% for g, cats in category_tree() if income or not g.is_income %}
+<optgroup label="{{ g.name }}">{% for c in cats if not c.hidden or c.id == selected %}<option value="{{ c.id }}" {{ 'selected' if c.id == selected }}>{{ c.name }}</option>{% endfor %}</optgroup>
+{% endfor %}
+{% endmacro %}
+{% macro acct_options(selected=none, blank=none) %}
+{% if blank %}<option value="">{{ blank }}</option>{% endif %}
+{% for a in accounts_list() if not a.closed or a.id == selected %}<option value="{{ a.id }}" data-onbudget="{{ a.on_budget }}" {{ 'selected' if a.id == selected }}>{{ a.name }}</option>{% endfor %}
+{% endmacro %}
+{% macro hidden_csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}

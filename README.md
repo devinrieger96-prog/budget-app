@@ -1,0 +1,80 @@
+# Budget (envelope budgeting and expense tracking)
+
+A self-hosted budget for DevinServer that works the way envelope (zero-based) budgeting does:
+every dollar you have gets a job, and each month you plan what goes where. Made for computers
+and phones.
+
+- People **sign in with Plex**. Anyone your Plex server is shared with can get in
+  (`ALLOW_FRIENDS=false` keeps it to you). The server owner's account is the admin.
+- **Closed beta (optional):** with `ACCESS_API_URL` and `ACCESS_API_KEY` set, a friend can sign in
+  only if the invite app says they're allowed to use Budget (`GET ?app=budget&user=…&email=…`,
+  answering `{"allowed": true|false}`). People already signed in are checked again every day.
+  The owner is never checked.
+- **Private budgets.** Each budget belongs to the person who made it. Nobody else sees it, the
+  admin included, unless the owner shares it from *Settings* by Plex username or email (they're
+  asked the next time they open Budget). Someone can have more than one budget and switch
+  between them.
+- **Budget.** A month at a time: categories in groups, with Budgeted, Spent and Available.
+  *To Budget* shows money that doesn't have a job yet. Type an amount (simple sums like
+  `120+45` work), move money between categories, hold money for next month, copy last month,
+  budget your 3-month average, or fill up to goals. Leftover money rolls over; overspending
+  comes out of next month's To Budget (or rolls over as a negative per category, if you choose).
+- **Goals.** A monthly amount, an amount by a date, or a balance to keep. The budget shows how
+  close each category is.
+- **Accounts.** Chequing, savings, credit cards, cash, loans, investments and more. On-budget
+  accounts feed the budget; off-budget ones (investments, mortgage) only count toward net worth.
+  Reconcile against your statement, close old accounts.
+- **Transactions.** Add from anywhere with the *+* button. Splits across categories, transfers
+  between accounts, cleared ticks, search and filters, bulk edit and delete, and CSV export.
+  Payees remember their last category.
+- **Imports.** Upload a CSV, OFX/QFX or QIF file from your bank. Columns are guessed and can be
+  changed, duplicates and transactions you already typed in are matched, and rules run on
+  everything that comes in.
+- **Bring your Actual Budget over.** On the welcome page, upload an Actual export (`.zip`) and
+  its accounts, categories, payees, transactions, budgets and simple rules are copied in.
+- **Rules.** "If the payee contains Costco, set category to Groceries", with conditions on payee,
+  notes, amount or account and actions that set the payee, category or notes.
+- **Bills.** Repeating transactions (weekly to yearly). Post them when they come out, skip one,
+  or let them post themselves on the day.
+- **Reports.** Spending by category, income and spending by month, and net worth over time.
+- **App colour** in Settings (the same eight as the Music app).
+- **Installs like an app** on phones and computers (Chrome/Edge: *Install app*; iPhone: Share →
+  *Add to Home Screen*). Phones get a bottom tab bar and bottom-sheet dialogs; computers get a
+  sidebar with your accounts.
+
+Data (SQLite, session key, uploaded imports): `/config`.
+
+## Settings
+
+See `unraid-template.xml`. Required: `PLEX_TOKEN` and `PLEX_URL`. "Today" and the month follow
+the container's `TZ`, which Unraid sets from its own time zone.
+
+## Phone alerts for the admin (Pushover)
+
+Set `PUSHOVER_USER_KEY` and `PUSHOVER_APP_TOKEN` on the container (the same two names in every
+app). The admin can then turn on alerts in *Manage* for their own budgets: bills due tomorrow,
+categories that are overspent, and bills that posted themselves. An error in the app's log is
+also sent (at most once every `ERROR_ALERT_MINUTES`, 60; `ERROR_ALERTS=false` switches it off).
+Manage has a Send Test button.
+
+## Backups
+
+The database is copied to `/config/backups` once a day and the last 14 copies are kept
+(`BACKUP_KEEP`, `BACKUP=false` turns it off; `BACKUP_DIR` moves them). The admin page shows the
+last one and has a Back Up Now button. To restore one, stop the container, copy it over
+`/config/budget.db` and start it again.
+
+## Run locally
+
+    python3 -m venv venv && venv/bin/pip install -r requirements.txt
+    DATA_DIR=./data PLEX_TOKEN=... venv/bin/gunicorn -b 127.0.0.1:8100 app:app
+
+`DEV_LOGIN=1` adds `/dev-login/<name>` for trying it without Plex. Never set it on the server.
+
+## Docker
+
+Every push to `main` builds `ghcr.io/devinrieger96-prog/budget-app:latest` with GitHub Actions
+(and again every Monday for security updates). On Unraid, add the container from
+`unraid-template.xml` (port 8100).
+
+The look follows the shared DevinServer style guide (`STYLE.md` in music-app).

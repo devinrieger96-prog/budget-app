@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% from "_macros.html" import cat_options %}
+{% block title %}Rules · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Rules{% endblock %}
+{% block content %}
+{% set r0 = edit or prefill %}
+{% set conds = (json.loads(edit.conditions) if edit else prefill.conditions if prefill else [{'field': 'payee', 'op': 'contains', 'value': ''}]) %}
+{% set acts = (json.loads(edit.actions) if edit else prefill.actions if prefill else [{'field': 'category', 'value': ''}]) %}
+<div class="titlerow"><h1>Rules</h1>{% if not r0 %}<button type="button" class="btn" data-open="#rulesheet">{{ icon('plus') }}New Rule</button>{% endif %}</div>
+<p class="lead">Rules tidy up transactions as they come in: "if the payee contains COSTCO, put it in Groceries". They run on everything you import and add, top to bottom. Each payee also remembers the last category you gave it.</p>
+<section class="tile">
+  {% for r, when, then in rules %}
+  <div class="catrow {{ 'ruleoff' if not r.enabled }}">
+    <div class="grow ruletext"><b>If</b> {{ when }}<br><b>then</b> {{ then }}</div>
+    <form method="post" action="{{ url_for('rule_save') }}" class="u-g2 btnrow">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ r.id }}">
+      <button class="iconbtn" name="action" value="up" aria-label="Move up" {{ 'disabled' if loop.first }}>{{ icon('up') }}</button>
+      <button class="iconbtn" name="action" value="down" aria-label="Move down" {{ 'disabled' if loop.last }}>{{ icon('down') }}</button>
+      <button class="u-mx8 link small" name="action" value="toggle">{{ 'Turn off' if r.enabled else 'Turn on' }}</button>
+      <a class="iconbtn" href="{{ url_for('rules', edit=r.id) }}" aria-label="Edit">{{ icon('edit') }}</a>
+    </form>
+  </div>
+  {% else %}
+  <div class="hero"><div class="emptyart">{{ icon('wand') }}</div><h2>No rules yet</h2><p class="muted">Make one for a payee you see every month, so its category is filled in for you.</p></div>
+  {% endfor %}
+</section>
+
+<dialog id="rulesheet" class="sheet wide" {{ 'data-autoopen' if r0 }}>
+  <form method="post" action="{{ url_for('rule_save') }}" data-ruleform>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+    <div class="sheethead"><h2>{{ 'Edit rule' if edit else 'New rule' }}</h2><a class="iconbtn" href="{{ url_for('rules') }}" data-close aria-label="Close">{{ icon('x') }}</a></div>
+    <div class="head"><h3 class="u-m0">If</h3>
+      <select class="u-autosel" name="match"><option value="all" {{ 'selected' if not edit or edit.match == 'all' }}>all of these match</option><option value="any" {{ 'selected' if edit and edit.match == 'any' }}>any of these match</option></select></div>
+    <div data-conds>
+      {% for c in conds %}
+      <div class="u-mb8 condrow">
+        <select name="c_field" data-cfield>{% for k, l in fields %}<option value="{{ k }}" {{ 'selected' if c.field == k }}>{{ l }}</option>{% endfor %}</select>
+        <select name="c_op" data-cop data-val="{{ c.op }}">{% for k, l in text_ops %}<option value="{{ k }}" data-for="text" {{ 'selected' if c.op == k }}>{{ l }}</option>{% endfor %}{% for k, l in amount_ops %}<option value="{{ k }}" data-for="amount">{{ l }}</option>{% endfor %}<option value="is" data-for="account">is</option></select>
+        <input name="c_value" value="{{ c.value }}" placeholder="Text" data-cval>
+        <select data-cacct hidden aria-label="Account">{% for a in accounts_list() %}<option value="{{ a.id }}" {{ 'selected' if c.field == 'account' and c.value|string == a.id|string }}>{{ a.name }}</option>{% endfor %}</select>
+        <button type="button" class="iconbtn" data-rmrow aria-label="Remove">{{ icon('x') }}</button>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="u-start chip" data-addcond>{{ icon('plus') }}Add a condition</button>
+    <h3 class="u-mt6">Then</h3>
+    <div data-acts>
+      {% for a in acts %}
+      <div class="actrow u-mb8 condrow">
+        <select name="a_field" data-afield>{% for k, l in actions %}<option value="{{ k }}" {{ 'selected' if a.field == k }}>{{ l }}</option>{% endfor %}</select>
+        <span data-aval>
+          <select name="a_value" data-for="category">{{ cat_options(a.value|int if a.field == 'category' and a.value else none) }}</select>
+          <input name="a_value" data-for="text" value="{{ a.value if a.field in ('payee', 'notes') }}" placeholder="New value" disabled hidden>
+          <input type="hidden" name="a_value" data-for="cleared" value="1" disabled>
+        </span>
+        <button type="button" class="iconbtn" data-rmrow aria-label="Remove">{{ icon('x') }}</button>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="u-start chip" data-addact>{{ icon('plus') }}Add an action</button>
+    <label class="check"><input type="checkbox" name="apply" value="1" {{ 'checked' if not edit }}> Also apply it to transactions already here</label>
+    <div class="sheetbtns">
+      {% if edit %}<button class="link danger" name="action" value="delete" data-confirm-click="Delete this rule?" formnovalidate>Delete</button>{% endif %}
+      <span class="grow"></span><a class="btn ghost" href="{{ url_for('rules') }}">Cancel</a><button class="btn" name="action" value="save">Save Rule</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

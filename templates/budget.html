@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}{{ money.month_name(month) }} · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Budget{% endblock %}
+{% block mactions %}<a class="iconbtn" href="{{ url_for('budget_month', month=prev_month) }}" aria-label="Previous month">{{ icon('left') }}</a><a class="iconbtn" href="{{ url_for('budget_month', month=next_month) }}" aria-label="Next month">{{ icon('right') }}</a>{% endblock %}
+{% block contentclass %}widepage{% endblock %}
+{% block content %}
+{% set show_hidden = request.args.get('hidden') %}
+<div class="titlerow">
+  <div class="monthbar">
+    <a class="iconbtn hidephone" href="{{ url_for('budget_month', month=prev_month) }}" aria-label="Previous month">{{ icon('left') }}</a>
+    <h1>{{ money.month_name(month, year='auto') }}</h1>
+    <a class="iconbtn hidephone" href="{{ url_for('budget_month', month=next_month) }}" aria-label="Next month">{{ icon('right') }}</a>
+    {% if month != this_month %}<a class="chip today" href="{{ url_for('budget_month', month=this_month) }}">This month</a>{% endif %}
+  </div>
+  <details class="menu">
+    <summary class="btn ghost sm">{{ icon('more') }}<span>Month</span></summary>
+    <div class="menulist">
+      <form method="post" action="{{ url_for('budget_action', month=month) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button name="action" value="copy">{{ icon('repeat') }}Copy last month's budget</button>
+        <button name="action" value="average">{{ icon('chart') }}Budget 3-month averages</button>
+        <button name="action" value="goals">{{ icon('target') }}Fill up to goals</button>
+        {% if d.hold %}<button name="action" value="release">{{ icon('switch') }}Release held money</button>{% endif %}
+      </form>
+      <button type="button" data-open="#holdsheet">{{ icon('lock') }}Hold money for next month</button>
+      <a href="{{ url_for('categories') }}">{{ icon('tag') }}Edit categories</a>
+      <a href="{{ url_for('budget_month', month=month, hidden=None if show_hidden else 1) }}">{{ icon('grid') }}{{ 'Hide' if show_hidden else 'Show' }} hidden categories</a>
+      <form method="post" action="{{ url_for('budget_action', month=month) }}" data-confirm="Clear every amount budgeted in {{ money.month_name(month) }}?"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button name="action" value="clear" class="danger">{{ icon('trash') }}Clear this month</button></form>
+    </div>
+  </details>
+</div>
+
+{% set tb = d.to_budget %}
+<section class="tile tbcard {{ 'over' if tb < 0 else 'zero' if tb == 0 }}" data-tbcard>
+  <button type="button" class="tbmain" data-open="#tbsheet">
+    <span class="tblabel" data-tblabel>{{ 'Overbudgeted' if tb < 0 else 'All money budgeted' if tb == 0 else 'To budget' }}</span>
+    <span class="tbnum" data-tbnum>{{ p.to_budget_f }}</span>
+  </button>
+  <ul class="tbbits">
+    <li>Income this month<b data-k="income_f">{{ p.income_f }}</b></li>
+    {% if d.overspent_prev %}<li>Overspent in {{ money.month_name(prev_month, year=False) }}<b class="neg">-{{ p.over_f }}</b></li>{% endif %}
+    <li>Budgeted<b data-k="budgeted_f">{{ p.budgeted_f }}</b></li>
+    <li>Available in categories<b data-k="available_f">{{ p.available_f }}</b></li>
+    {% if d.hold %}<li>Held for {{ money.month_name(next_month, year=False) }}<b>{{ p.hold_f }}</b></li>{% endif %}
+  </ul>
+</section>
+
+{% if not accounts_list() %}
+<a class="notice info" href="{{ url_for('accounts') }}?add=1">{{ icon('bank') }}<span class="grow">Add your bank accounts and cards to start. Their balances become money to budget.</span>{{ icon('right') }}</a>
+{% endif %}
+{% if uncategorized() %}
+<a class="notice" href="{{ url_for('transactions', uncategorized=1) }}">{{ icon('tag') }}<span class="grow">{{ uncategorized() }} transaction{{ 's' if uncategorized() != 1 }} need{{ 's' if uncategorized() == 1 }} a category. Until then {{ 'it isn\'t' if uncategorized() == 1 else 'they aren\'t' }} counted in the budget.</span>{{ icon('right') }}</a>
+{% endif %}
+{% if due_bills() %}
+<a class="notice info" href="{{ url_for('bills') }}">{{ icon('calendar') }}<span class="grow">{{ due_bills() }} bill{{ 's' if due_bills() != 1 }} due. Add {{ 'it' if due_bills() == 1 else 'them' }} when {{ 'it\'s' if due_bills() == 1 else 'they\'re' }} paid.</span>{{ icon('right') }}</a>
+{% endif %}
+
+<div class="bgrid" data-budget data-month="{{ month }}">
+  <div class="brow bhead"><span>Category</span><span>Budgeted</span><span class="hspent">Spent</span><span>Available</span></div>
+  {% for g, cats in category_tree() if not g.is_income and (not g.hidden or show_hidden) %}
+  {% set gt = p.groups[g.id] %}
+  <div class="brow bgroup"><span class="gname">{{ g.name }}{% if g.hidden %} <span class="tag">Hidden</span>{% endif %}</span><span class="num" id="gb{{ g.id }}">{{ gt.bf }}</span><span class="num gspent" id="gs{{ g.id }}">{{ gt.sf }}</span><span class="num" id="ga{{ g.id }}">{{ gt.af }}</span></div>
+  {% for c in cats if not c.hidden or show_hidden %}
+  {% set x = p.cats[c.id] %}
+  <div class="brow bcat {{ 'hidden' if c.hidden }}" data-cat="{{ c.id }}" data-name="{{ c.name }}" data-group="{{ g.id }}">
+    <button type="button" class="cname" data-catsheet="{{ c.id }}"><span>{{ c.name }}</span>
+      <span class="csub" id="cs{{ c.id }}">{{ x.spent_pos }} spent</span>
+      <span class="bar {{ 'done' if x.goal and x.goal.frac >= 1 }}" id="cg{{ c.id }}" {{ 'hidden' if not x.goal }} title="{{ 'Goal: ' ~ x.goal.target if x.goal }}"><i data-w="{{ ((x.goal.frac if x.goal else 0) * 100)|round(1) }}"></i></span>
+    </button>
+    <span><input class="amt" inputmode="decimal" value="{{ x.b }}" placeholder="0.00" data-amt="{{ c.id }}" aria-label="Budgeted for {{ c.name }}" enterkeyhint="next"></span>
+    <span class="num spent" id="s{{ c.id }}">{{ x.sf }}</span>
+    <span><span class="avail {{ 'pos' if x.available > 0 else 'neg' if x.available < 0 else '' }}" id="a{{ c.id }}">{{ x.af }}</span></span>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="brow"><span class="muted">No categories yet. <a href="{{ url_for('categories') }}">Add some</a>.</span></div>
+  {% endfor %}
+</div>
+
+<div class="bgrid bincome">
+  <div class="brow bhead"><span>Income</span><span></span><span class="hspent"></span><span>Received</span></div>
+  {% for g, cats in category_tree() if g.is_income %}
+  {% for c in cats if not c.hidden or show_hidden %}
+  <div class="brow bcat"><a class="cname" href="{{ url_for('transactions', category=c.id, month=month) }}"><span>{{ c.name }}</span></a><span></span><span class="spent"></span><span class="num">{{ p.cats[c.id].sf }}</span></div>
+  {% endfor %}
+  {% endfor %}
+</div>
+
+{# To Budget, explained #}
+<dialog id="tbsheet" class="sheet">
+  <form method="dialog">
+    <div class="sheethead"><h2>Where To Budget comes from</h2><button class="iconbtn" aria-label="Close">{{ icon('x') }}</button></div>
+    <ul class="rows">
+      <li><span class="rowmain">Left over from {{ money.month_name(prev_month, year=False) }}</span><span class="num">{{ fmt(d.carried_tb) }}</span></li>
+      <li><span class="rowmain">Income this month</span><span class="num pos">+{{ p.income_f }}</span></li>
+      {% if d.overspent_prev %}<li><span class="rowmain">Overspent in {{ money.month_name(prev_month, year=False) }}<span class="rowsub muted small">Categories that went over come out of this month</span></span><span class="num neg">-{{ p.over_f }}</span></li>{% endif %}
+      <li><span class="rowmain">Budgeted this month</span><span class="num neg" data-k="budgeted_f">-{{ p.budgeted_f }}</span></li>
+      {% if d.hold %}<li><span class="rowmain">Held for {{ money.month_name(next_month, year=False) }}</span><span class="num neg">-{{ p.hold_f }}</span></li>{% endif %}
+      <li><b class="rowmain">To budget</b><b class="num" data-tbnum2>{{ fmt(d.to_budget) }}</b></li>
+    </ul>
+    <p class="muted small">Give every dollar a job until this reaches zero. If it goes below zero you've budgeted money you don't have yet: take some back from a category.</p>
+  </form>
+</dialog>
+
+{# Hold for next month #}
+<dialog id="holdsheet" class="sheet">
+  <form method="post" action="{{ url_for('budget_action', month=month) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="sheethead"><h2>Hold for {{ money.month_name(next_month, year=False) }}</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <p class="muted">Keep some of this month's money out of To Budget, so it's there to budget next month. Living on last month's income works like this.</p>
+    <label>Amount<input name="amount" inputmode="decimal" value="{{ (d.hold or (tb if tb > 0 else 0))|input }}" placeholder="0.00"></label>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="hold">Hold</button></div>
+  </form>
+</dialog>
+
+{# One category: budget it, move money, see what was spent #}
+<dialog id="catsheet" class="sheet wide" aria-labelledby="cattitle">
+  <div class="formstack">
+    <div class="sheethead"><h2 id="cattitle">Category</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="statline"><div>Budgeted<b data-cs="bf"></b></div><div>Spent<b data-cs="sf"></b></div><div>Available<b data-cs="af"></b></div></div>
+    <label>Budget for {{ money.month_name(month, year=False) }}<input class="amtbig" inputmode="decimal" data-csamt placeholder="0.00"></label>
+    <div class="quick" data-csquick></div>
+    <details class="more" data-csmove>
+      <summary>{{ icon('right') }}Move money</summary>
+      <div class="formstack">
+        <div class="formgrid">
+          <label>From<select data-mvfrom><option value="tb">To Budget</option>{% for g, cats in category_tree() if not g.is_income %}<optgroup label="{{ g.name }}">{% for c in cats %}<option value="{{ c.id }}">{{ c.name }} ({{ p.cats[c.id].af }})</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+          <label>To<select data-mvto><option value="tb">To Budget</option>{% for g, cats in category_tree() if not g.is_income %}<optgroup label="{{ g.name }}">{% for c in cats %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+        </div>
+        <div class="u-m0 rowform"><input inputmode="decimal" data-mvamt placeholder="Amount"><button type="button" class="btn" data-mvgo>{{ icon('move') }}Move</button></div>
+      </div>
+    </details>
+    <div><h3>Spent this month</h3><ul class="recent" data-csrecent></ul></div>
+    <div class="sheetbtns"><a class="btn ghost sm" data-cstx href="#">{{ icon('list') }}All Transactions</a><a class="btn ghost sm" data-csedit href="#">{{ icon('edit') }}Edit Category</a><span class="grow"></span><button type="button" class="btn" data-close>Done</button></div>
+  </div>
+</dialog>
+<script type="application/json" id="budgetdata">{{ p|tojson }}</script>
+{% endblock %}

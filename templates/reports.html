@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}Reports · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Reports{% endblock %}
+{% block head %}<script src="{{ asset('charts.js') }}" defer></script>{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>Reports</h1></div>
+<div class="chips" role="navigation" aria-label="Time">
+  {% for k, label in ranges %}<a class="chip {{ 'on' if k == key }}" href="{{ url_for('reports', range=k) }}">{{ label }}</a>{% endfor %}
+</div>
+<div class="stats">
+  <div class="tile stat"><div class="statlabel">Income</div><div class="statnum num">{{ income_total|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Spent</div><div class="statnum num">{{ spent_total|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">{{ 'Saved' if income_total >= spent_total else 'Overspent' }}</div><div class="statnum num {{ 'pos' if income_total > spent_total else 'neg' if income_total < spent_total }}">{{ (income_total - spent_total)|abs|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Net worth now</div><div class="statnum num">{{ (networth[-1].value if networth else 0)|money }}</div></div>
+</div>
+
+<section class="tile charttile">
+  <div class="head"><h2>Spending by category</h2><span class="muted small">{{ money.month_name(start) }}{% if start != end %} to {{ money.month_name(end) }}{% endif %}</span></div>
+  {% if spending %}
+  {% set top = spending[0].amount %}
+  <div class="hbars">
+    {% for s in spending %}
+    <a class="hbar" href="{{ url_for('transactions', category=s.id, month=start if start == end else None) }}" title="{{ s.group }}">
+      <span class="hname">{{ s.name }}</span>
+      <span class="htrack"><i data-w="{{ (s.amount / top * 100)|round(1) }}"></i></span>
+      <span class="num">{{ s.amount|money }}<span class="pct">{{ (s.amount / total_spent * 100)|round|int }}%</span></span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}<p class="muted">No spending in categories for this time yet.</p>{% endif %}
+</section>
+
+<section class="tile charttile">
+  <div class="head"><h2>Income and spending</h2>
+    <ul class="legend"><li><i class="s-in"></i>Income</li><li><i class="s-out"></i>Spending</li></ul></div>
+  <div class="chart" data-chart="flow" role="img" aria-label="Income and spending each month"></div>
+  <details class="more"><summary>{{ icon('right') }}Show as a table</summary>
+    <div class="table"><table class="data"><thead><tr><th>Month</th><th class="num">Income</th><th class="num">Spending</th><th class="num">Difference</th></tr></thead>
+    <tbody>{% for f in flow|reverse %}<tr><td>{{ money.month_name(f.month) }}</td><td class="num">{{ f.income|money }}</td><td class="num">{{ f.spent|money }}</td><td class="num {{ 'pos' if f.net > 0 else 'neg' if f.net < 0 }}">{{ f.net|money(true) }}</td></tr>{% endfor %}</tbody></table></div>
+  </details>
+</section>
+
+<section class="tile charttile">
+  <div class="head"><h2>Net worth</h2><span class="muted small">Every account, at the end of each month</span></div>
+  <div class="chart" data-chart="networth" role="img" aria-label="Net worth at the end of each month"></div>
+</section>
+<script type="application/json" id="chartdata">{{ chart|safe }}</script>
+{% endblock %}

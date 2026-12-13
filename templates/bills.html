@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% from "_macros.html" import cat_options, acct_options %}
+{% block title %}Bills · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Bills{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>Bills and paycheques</h1><button type="button" class="btn" data-open="#billsheet">{{ icon('plus') }}New</button></div>
+<p class="lead">Things that come round again: rent, phone, subscriptions, your pay. Add each one when it's paid with a tap, or let Budget add it on the day.</p>
+{% if rows %}
+<div class="stats">
+  <div class="tile stat"><div class="statlabel">Monthly bills</div><div class="statnum num">{{ (-month_out)|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Due now</div><div class="statnum">{{ rows|selectattr('next_date', 'le', today)|list|length }}</div></div>
+</div>
+{% endif %}
+<section class="tile">
+  {% for s in rows %}
+  {% set due = s.next_date <= today %}
+  <div class="catrow billrow">
+    <span class="when"><span class="duepill {{ 'due' if due else 'soon' if s.next_date <= soon }}">{{ 'Due ' ~ fmt_day(s.next_date)|lower if due and s.next_date == today else 'Overdue' if due else fmt_day(s.next_date) }}</span></span>
+    <a class="grow rowmain" href="{{ url_for('bills', edit=s.id) }}">{{ s.name }}
+      <span class="rowsub muted small">{{ freq_labels[s.frequency] }} · {{ s.account_name }}{% if s.transfer_account_id %} → transfer{% elif s.category_name %} · {{ s.category_name }}{% endif %}{% if s.auto %} · Added automatically{% endif %}</span></a>
+    <span class="num {{ 'amt-in' if s.amount > 0 }}">{{ s.amount|money(true) }}</span>
+    {% if due and not s.auto %}
+    <form method="post" action="{{ url_for('bill_save') }}" class="u-g6 btnrow">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ s.id }}">
+      <button class="btn sm" name="action" value="post">Add</button>
+      <button class="link small" name="action" value="skip">Skip</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="hero"><div class="emptyart">{{ icon('calendar') }}</div><h2>No bills yet</h2><p class="muted">Add rent, your phone and your paycheque, and you'll always know what's coming.</p></div>
+  {% endfor %}
+</section>
+
+<dialog id="billsheet" class="sheet wide" {{ 'data-autoopen' if edit }}>
+  <form method="post" action="{{ url_for('bill_save') }}" data-billform>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% if edit %}<input type="hidden" name="id" value="{{ edit.id }}">{% endif %}
+    <div class="sheethead"><h2>{{ edit.name if edit else 'New bill or paycheque' }}</h2><a class="iconbtn" href="{{ url_for('bills') }}" data-close aria-label="Close">{{ icon('x') }}</a></div>
+    {% set ek = 'transfer' if edit and edit.transfer_account_id else 'in' if edit and edit.amount > 0 else 'out' %}
+    <div class="seg" role="radiogroup" aria-label="Kind">
+      <label><input type="radio" name="kind" value="out" {{ 'checked' if ek == 'out' }}>Bill</label>
+      <label><input type="radio" name="kind" value="in" {{ 'checked' if ek == 'in' }}>Income</label>
+      <label><input type="radio" name="kind" value="transfer" {{ 'checked' if ek == 'transfer' }}>Transfer</label>
+    </div>
+    <div class="formgrid">
+      <label>Name<input name="name" value="{{ edit.name if edit }}" maxlength="60" placeholder="e.g. Rent, Netflix, Paycheque" required></label>
+      <label>Amount<input name="amount" inputmode="decimal" value="{{ (edit.amount|abs)|input if edit }}" placeholder="0.00" required></label>
+      <label>Account<select name="account_id">{{ acct_options(edit.account_id if edit else none) }}</select></label>
+      <label>Next date<input type="date" name="next_date" value="{{ edit.next_date if edit else today }}" required></label>
+      <label>Repeats<select name="frequency">{% for k, l in frequencies %}<option value="{{ k }}" {{ 'selected' if (edit and edit.frequency == k) or (not edit and k == 'monthly') }}>{{ l }}</option>{% endfor %}</select></label>
+      <label data-payee>Payee<input name="payee" list="payeelist" value="{{ edit.payee_name if edit and not edit.transfer_account_id }}" placeholder="Same as the name"></label>
+      <label data-to hidden>To account<select name="to_account">{{ acct_options(edit.transfer_account_id if edit else none, blank='Pick an account') }}</select></label>
+      <label data-cat>Category<select name="category_id">{{ cat_options(edit.category_id if edit else none) }}</select></label>
+    </div>
+    <label>Notes<input name="notes" value="{{ edit.notes if edit }}" maxlength="300" placeholder="Optional"></label>
+    <label class="check"><input type="checkbox" name="auto" value="1" {{ 'checked' if edit and edit.auto }}> Add it automatically on the day</label>
+    <div class="sheetbtns">
+      {% if edit %}<button class="link danger" name="action" value="delete" formnovalidate data-confirm-click="Delete {{ edit.name }}?">Delete</button>
+      <button class="link" name="action" value="post" formnovalidate>Add it now</button>{% endif %}
+      <span class="grow"></span><a class="btn ghost" href="{{ url_for('bills') }}">Cancel</a><button class="btn" name="action" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
