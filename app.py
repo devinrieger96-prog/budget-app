@@ -669,7 +669,7 @@ def month_payload(data, m):
             "mode": data["mode"], "income_planned_f": fmt(data["income_planned"]),
             "saved": data.get("saved", 0), "saved_f": fmt(abs(data.get("saved", 0))),
             "planned_saving": data.get("planned_saving", 0), "planned_saving_f": fmt(data.get("planned_saving", 0)),
-            "spent_pos_f": fmt(-data["spent"]),
+            "spent_pos_f": fmt(-data["spent"]), "starting_f": fmt(data.get("starting", 0)),
             "over_f": fmt(data["overspent_prev"]), "hold": data["hold"], "hold_f": fmt(data["hold"]),
             "cats": cats, "groups": groups}
 
@@ -1220,6 +1220,26 @@ def tx_save():
     return redirect(back)
 
 
+@app.route("/api/accounts/order", methods=["POST"])
+@login_required
+def api_accounts_order():
+    """New order for one section of the Accounts page: {"ids": [...]} top to bottom."""
+    ids = (request.get_json(silent=True) or {}).get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 500:
+        return jsonify(error="Nothing to reorder."), 400
+    try:
+        ids = [int(x) for x in ids]
+    except (TypeError, ValueError):
+        return jsonify(error="Nothing to reorder."), 400
+    mine = {r["id"] for r in db().execute("SELECT id FROM accounts WHERE budget_id = ?", (bid(),))}
+    if len(set(ids)) != len(ids) or not set(ids) <= mine:
+        return jsonify(error="Unknown account."), 400
+    for pos, aid in enumerate(ids):
+        db().execute("UPDATE accounts SET position = ? WHERE id = ?", (pos, aid))
+    db().commit()
+    return jsonify(ok=True)
+
+
 @app.route("/api/transactions/<int:tid>/cleared", methods=["POST"])
 @login_required
 def api_tx_cleared(tid):
@@ -1619,7 +1639,7 @@ def reports():
             "SELECT substr(t.date, 1, 7) AS m, g.is_income, SUM(t.amount) AS s FROM transactions t "
             "JOIN accounts a ON a.id = t.account_id JOIN categories c ON c.id = t.category_id JOIN groups g "
             "ON g.id = c.group_id WHERE t.budget_id = ? AND a.on_budget = 1 AND t.is_parent = 0 AND t.date BETWEEN ? AND ? "
-            "AND c.name != 'Starting balances' GROUP BY 1, 2", (b, m_start + "-01", money.month_end(m_end).isoformat())):
+            "AND c.name != 'Starting balances' COLLATE NOCASE GROUP BY 1, 2", (b, m_start + "-01", money.month_end(m_end).isoformat())):
         if r["m"] in flow:
             flow[r["m"]]["income" if r["is_income"] else "spent"] += r["s"] if r["is_income"] else -r["s"]
     flow_list = [{"month": m, "label": money.month_name(m, short=True, year=False), "income": v["income"],

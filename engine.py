@@ -62,6 +62,13 @@ def starting_category(conn, bid):
                         (bid, gid, "Starting balances")).lastrowid
 
 
+def starting_ids(conn, bid):
+    """Opening balances aren't income: they fund an envelope budget's To Budget but aren't counted as earned."""
+    return {r["id"] for r in conn.execute(
+        "SELECT c.id FROM categories c JOIN groups g ON g.id = c.group_id WHERE c.budget_id = ? AND g.is_income = 1 "
+        "AND c.name = 'Starting balances' COLLATE NOCASE", (bid,))}
+
+
 def payee_id(conn, bid, name, create=True):
     name = " ".join((name or "").split())[:120]
     if not name:
@@ -227,7 +234,8 @@ def compute(conn, bid, upto, mode=None):
         return _compute_tracking(conn, bid, upto)
     start = min(first_month(conn, bid), upto)
     groups = categories(conn, bid)
-    income_ids = {c["id"] for g, cs in groups if g["is_income"] for c in cs}
+    starting = starting_ids(conn, bid)
+    income_ids = {c["id"] for g, cs in groups if g["is_income"] for c in cs} - starting
     expense = [c for g, cs in groups if not g["is_income"] for c in cs]
     activity = {}
     for r in conn.execute(
@@ -261,15 +269,16 @@ def compute(conn, bid, upto, mode=None):
             total_bal += bal
             prev_bal[cid] = bal
         income = sum(activity.get((cid, m), 0) for cid in income_ids)
-        for cid in income_ids:
+        opening = sum(activity.get((cid, m), 0) for cid in starting)
+        for cid in income_ids | starting:
             cats[cid] = {"budgeted": 0, "spent": activity.get((cid, m), 0), "carry": 0, "available": 0}
         hold = holds.get(m, 0)
-        available_funds = prev_tb + prev_hold + income
+        available_funds = prev_tb + prev_hold + income + opening
         tb = available_funds - prev_over - total_b - hold
         out[m] = {"month": m, "mode": "envelope", "cats": cats, "income": income, "budgeted": total_b,
                   "spent": total_a, "available": total_bal, "overspent_prev": prev_over,
                   "carried_tb": prev_tb + prev_hold, "available_funds": available_funds, "hold": hold,
-                  "to_budget": tb, "overspent": over, "income_planned": 0}
+                  "to_budget": tb, "overspent": over, "income_planned": 0, "starting": opening}
         prev_tb, prev_hold, prev_over = tb, hold, over
     return out
 
@@ -289,6 +298,7 @@ def _compute_tracking(conn, bid, upto):
     """Months stand alone, so only the month asked for and the one before it (for quick amounts) are worked out."""
     prev = money.month_add(upto, -1)
     groups = categories(conn, bid)
+    starting = starting_ids(conn, bid)
     activity = _activity(conn, bid, prev, upto)
     budgeted = {}
     for r in conn.execute("SELECT b.category_id AS cid, b.month AS m, b.amount FROM budgeted b JOIN categories c "
@@ -303,7 +313,9 @@ def _compute_tracking(conn, bid, upto):
                 cid = c["id"]
                 b = budgeted.get((cid, m), 0)
                 a = activity.get((cid, m), 0)
-                if g["is_income"]:
+                if cid in starting:
+                    cats[cid] = {"budgeted": 0, "spent": a, "carry": 0, "available": 0}
+                elif g["is_income"]:
                     # Expected vs received: what's still to come in (negative once more arrived than expected).
                     cats[cid] = {"budgeted": b, "spent": a, "carry": 0, "available": a - b}
                     income += a
@@ -318,7 +330,7 @@ def _compute_tracking(conn, bid, upto):
         out[m] = {"month": m, "mode": "tracking", "cats": cats, "income": income, "income_planned": planned_in,
                   "budgeted": total_b, "spent": total_a, "available": total_bal, "overspent_prev": 0,
                   "carried_tb": 0, "available_funds": income, "hold": 0, "to_budget": 0, "overspent": over,
-                  "planned_saving": planned_in - total_b, "saved": income + total_a}
+                  "planned_saving": planned_in - total_b, "saved": income + total_a, "starting": 0}
     return out
 
 

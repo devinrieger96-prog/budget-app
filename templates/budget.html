@@ -55,6 +55,7 @@
   </button>
   <ul class="tbbits">
     <li>Income this month<b data-k="income_f">{{ p.income_f }}</b></li>
+    {% if d.starting %}<li>Starting balances<b>{{ p.starting_f }}</b></li>{% endif %}
     {% if d.overspent_prev %}<li>Overspent in {{ money.month_name(prev_month, year=False) }}<b class="neg">-{{ p.over_f }}</b></li>{% endif %}
     <li>Budgeted<b data-k="budgeted_f">{{ p.budgeted_f }}</b></li>
     <li>Available in categories<b data-k="available_f">{{ p.available_f }}</b></li>
@@ -100,7 +101,7 @@
 <div class="bgrid bincome track">
   <div class="brow bhead"><span>Income</span><span>Expected</span><span>Received</span><span class="diff">Difference</span></div>
   {% for g, cats in category_tree() if g.is_income %}
-  {% for c in cats if not c.hidden or show_hidden %}
+  {% for c in cats if (not c.hidden or show_hidden) and c.name|lower != 'starting balances' %}
   {% set x = p.cats[c.id] %}
   <div class="brow bcat" data-cat="{{ c.id }}" data-name="{{ c.name }}" data-income="1">
     <button type="button" class="cname" data-catsheet="{{ c.id }}"><span>{{ c.name }}</span><span class="csub" id="cs{{ c.id }}">{{ x.sf }} received</span></button>
@@ -143,6 +144,7 @@
     <ul class="rows">
       <li><span class="rowmain">Left over from {{ money.month_name(prev_month, year=False) }}</span><span class="num">{{ fmt(d.carried_tb) }}</span></li>
       <li><span class="rowmain">Income this month</span><span class="num pos">+{{ p.income_f }}</span></li>
+      {% if d.starting %}<li><span class="rowmain">Starting balances<span class="rowsub muted small">What your accounts had when you added them. Money to budget, but not income.</span></span><span class="num {{ 'pos' if d.starting > 0 else 'neg' }}">{{ '+' if d.starting > 0 }}{{ fmt(d.starting) }}</span></li>{% endif %}
       {% if d.overspent_prev %}<li><span class="rowmain">Overspent in {{ money.month_name(prev_month, year=False) }}<span class="rowsub muted small">Categories that went over come out of this month</span></span><span class="num neg">-{{ p.over_f }}</span></li>{% endif %}
       <li><span class="rowmain">Budgeted this month</span><span class="num neg" data-k="budgeted_f">-{{ p.budgeted_f }}</span></li>
       {% if d.hold %}<li><span class="rowmain">Held for {{ money.month_name(next_month, year=False) }}</span><span class="num neg">-{{ p.hold_f }}</span></li>{% endif %}

@@ -17,15 +17,18 @@
 {% for title, sub, items in [('In your budget', 'Money you spend from: chequing, savings, credit cards, cash.', accts|selectattr('on_budget')|rejectattr('closed')|list),
                              ('Tracking only', "Counted in your net worth but not budgeted: investments, loans, a mortgage.", accts|rejectattr('on_budget')|rejectattr('closed')|list),
                              ('Closed', '', accts|selectattr('closed')|list)] if items or title == 'In your budget' %}
-<section class="tile acctgroup">
-  <h2>{{ title }}<span class="num">{{ items|sum(attribute='balance')|money }}</span></h2>
+<section class="tile acctgroup" data-acctgroup>
+  <h2><span class="grow">{{ title }}</span>{% if items|length > 1 and title != 'Closed' %}<button type="button" class="btn ghost sm" data-reorder>{{ icon('updown') }}<span>Reorder</span></button>{% endif %}<span class="num">{{ items|sum(attribute='balance')|money }}</span></h2>
   {% if sub %}<p class="u-up6 muted small">{{ sub }}</p>{% endif %}
   {% for a in items %}
-  <a class="acctrow" href="{{ url_for('account', aid=a.id) }}">
-    <span class="acctic">{{ acct_icon(a.kind) }}</span>
-    <span class="grow"><b>{{ a.name }}</b><span class="muted small">{{ kind_labels[a.kind] }}{% if a.balance != a.cleared %} · {{ a.cleared|money }} cleared{% endif %}</span></span>
-    <span class="num {{ 'neg' if a.balance < 0 }}">{{ a.balance|money }}</span>
-  </a>
+  <div class="acctline" data-acct="{{ a.id }}">
+    <a class="acctrow" href="{{ url_for('account', aid=a.id) }}">
+      <span class="acctic">{{ acct_icon(a.kind) }}</span>
+      <span class="grow"><b>{{ a.name }}</b><span class="muted small">{{ kind_labels[a.kind] }}{% if a.balance != a.cleared %} · {{ a.cleared|money }} cleared{% endif %}</span></span>
+      <span class="num {{ 'neg' if a.balance < 0 }}">{{ a.balance|money }}</span>
+    </a>
+    <span class="reord"><button type="button" class="iconbtn" data-move="-1" aria-label="Move {{ a.name }} up">{{ icon('up') }}</button><button type="button" class="iconbtn" data-move="1" aria-label="Move {{ a.name }} down">{{ icon('down') }}</button></span>
+  </div>
   {% else %}
   <p class="muted">No accounts yet. Add the chequing account you get paid into first.</p>
   {% endfor %}
