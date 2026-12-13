@@ -589,3 +589,17 @@ a.cname{text-decoration:none}
 .modes label.on{border-color:var(--accent)}
 .modes input{margin-top:3px;accent-color:var(--accent);width:auto}
 @media (max-width:700px){.bincome.track .brow>.diff{display:none}}
+
+.acctgroup h2 .grow{flex:1}
+.acctgroup h2 .btn{align-self:center}
+.acctline{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--track)}
+.acctline:last-child{border-bottom:0}
+.acctline .acctrow{flex:1;min-width:0;border-bottom:0}
+.acctline .reord{display:none;gap:2px}
+.acctgroup.reordering .reord{display:flex}
+.acctgroup.reordering .acctrow{cursor:grab}
+.acctgroup.reordering .acctrow:hover{background:transparent}
+.acctgroup.reordering .acctline{background:var(--inset);border-radius:12px;border:1px dashed var(--line);margin-bottom:6px;padding-right:6px}
+.acctline.dragging{opacity:.45}
+.acctgroup.reordering .acctrow .muted{display:none}
+@media (max-width:700px){.acctgroup.reordering h2 .num{display:none}.acctgroup.reordering .acctline .acctrow{padding:10px 2px;gap:10px}}

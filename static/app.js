@@ -368,6 +368,63 @@
     cs.addEventListener('close', function () { current = null; });
   }
 
+  // ---------- accounts: put them in your own order (arrows everywhere, dragging on a computer) ----------
+  $$('[data-acctgroup]').forEach(function (sec) {
+    var btn = $('[data-reorder]', sec);
+    if (!btn) return;
+    var lines = function () { return $$('.acctline', sec); };
+    var save = function () {
+      post('/api/accounts/order', {ids: lines().map(function (l) { return +l.dataset.acct; })})
+        .catch(function (err) { toast(err.message); });
+    };
+    var refresh = function () {
+      var all = lines();
+      all.forEach(function (l, i) {
+        $('[data-move="-1"]', l).disabled = i === 0;
+        $('[data-move="1"]', l).disabled = i === all.length - 1;
+      });
+    };
+    btn.addEventListener('click', function () {
+      var on = sec.classList.toggle('reordering');
+      btn.lastChild.textContent = on ? 'Done' : 'Reorder';
+      btn.classList.toggle('ghost', !on);
+      lines().forEach(function (l) { l.draggable = on; });
+      refresh();
+    });
+    sec.addEventListener('click', function (e) {
+      if (!sec.classList.contains('reordering')) return;
+      if (e.target.closest('.acctrow')) { e.preventDefault(); return; }
+      var mv = e.target.closest('[data-move]');
+      if (!mv) return;
+      var line = mv.closest('.acctline'), dir = +mv.dataset.move;
+      var other = dir < 0 ? line.previousElementSibling : line.nextElementSibling;
+      if (!other || !other.classList.contains('acctline')) return;
+      if (dir < 0) line.parentNode.insertBefore(line, other); else line.parentNode.insertBefore(other, line);
+      refresh(); save(); mv.focus();
+    });
+    var dragging = null;
+    sec.addEventListener('dragstart', function (e) {
+      dragging = e.target.closest('.acctline');
+      if (!dragging) return;
+      dragging.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', dragging.dataset.acct); } catch (err) { /* old browsers */ }
+    });
+    sec.addEventListener('dragover', function (e) {
+      if (!dragging) return;
+      var over = e.target.closest('.acctline');
+      e.preventDefault();
+      if (!over || over === dragging) return;
+      var r = over.getBoundingClientRect();
+      over.parentNode.insertBefore(dragging, e.clientY > r.top + r.height / 2 ? over.nextElementSibling : over);
+    });
+    sec.addEventListener('dragend', function () {
+      if (!dragging) return;
+      dragging.classList.remove('dragging'); dragging = null;
+      refresh(); save();
+    });
+  });
+
   // ---------- accounts: a credit card or loan balance is usually money owed ----------
   var kindSel = $('[data-kind]');
   if (kindSel) {
