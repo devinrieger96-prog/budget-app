@@ -608,3 +608,8 @@ a.dangerlink{color:var(--red-text)}
 .deletelist{margin:0 0 14px;padding-left:20px;line-height:1.6}
 .deleteform{max-width:420px;margin-top:6px}
 .deletebtns{display:flex;gap:10px;flex-wrap:wrap}
+
+/* Each budget group is its own card, with a small gap between them; the column names stay on top. */
+.bgroups{display:flex;flex-direction:column;gap:10px}
+.bgroups>.bhead{background:var(--bg);border:0;border-radius:0;margin-bottom:-4px}
+.bgroups>.bgrid{margin:0}
