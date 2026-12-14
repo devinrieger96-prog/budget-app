@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 import urllib.parse
 from functools import wraps
@@ -1731,6 +1732,87 @@ def settings_save():
             return redirect(url_for("home"))
     conn.commit()
     return redirect(url_for("settings") + ("#sharing" if act in ("invite", "uninvite", "remove") else ""))
+
+
+# ---------- deleting your own account ----------
+
+def _sole_budgets(conn, uid):
+    """Budgets this person has that nobody else does (they go with the account)."""
+    return [r["budget_id"] for r in conn.execute(
+        "SELECT budget_id FROM members WHERE user_id = ? AND budget_id NOT IN "
+        "(SELECT budget_id FROM members WHERE user_id != ?)", (uid, uid))]
+
+
+def delete_account(u):
+    """Delete someone's account and their data. Budgets only they have are deleted with every account,
+    transaction, category, rule and bill in them. Budgets shared with others stay for them (if the person owned
+    one, the longest-standing other member becomes its owner) and their name comes off what they entered.
+    Invites to them and half-finished bank imports go too."""
+    conn, uid = db(), u["id"]
+    for b in _sole_budgets(conn, uid):
+        conn.execute("DELETE FROM budgets WHERE id = ?", (b,))  # accounts, transactions... ON DELETE CASCADE
+    owned = [r["budget_id"] for r in conn.execute("SELECT budget_id FROM members WHERE user_id = ? AND role = 'owner'",
+                                                     (uid,))]
+    conn.execute("DELETE FROM invites WHERE plex_user IN (?, ?)", (u["username"], u["email"] or u["username"]))
+    conn.execute("DELETE FROM users WHERE id = ?", (uid,))  # members rows go too; created_by and invited_by empty
+    for b in owned:
+        if not conn.execute("SELECT 1 FROM members WHERE budget_id = ? AND role = 'owner'", (b,)).fetchone():
+            conn.execute("UPDATE members SET role = 'owner' WHERE budget_id = ? AND user_id = (SELECT user_id FROM "
+                         "members WHERE budget_id = ? ORDER BY added_at, user_id LIMIT 1)", (b, b))
+    conn.commit()
+    try:
+        for name in os.listdir(IMPORT_DIR):
+            if name.startswith("%d-" % uid):
+                os.remove(os.path.join(IMPORT_DIR, name))
+    except OSError:
+        pass
+    avatars.forget(uid)
+
+
+def _tell_owner_deleted(username, email, app_label):
+    """In the background: take them off the invite app's list for this app, and send the owner a Pushover note."""
+    def run():
+        revoked = access_mod.revoke(username, email)
+        if not pushover.configured():
+            return
+        text = "%s deleted their %s account and everything they kept in it." % (username, app_label)
+        if revoked is True:
+            text += " They're off the %s access list, so coming back needs a new invite." % app_label
+        elif revoked is False:
+            text += " Couldn't take them off the %s access list in the invite app. Remove them there." % app_label
+        try:
+            pushover.send("Account deleted: %s" % username, text)
+        except pushover.PushoverError as e:
+            log.warning("account deleted notice failed: %s", e)
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.route("/account/delete", methods=["GET", "POST"])
+@signed_in
+def account_delete():
+    u = current_user()
+    if u["is_admin"]:
+        return message("This is the owner's account", "The server owner's account runs Budget, so it can't be "
+                       "deleted here.", 400)
+    conn = db()
+    sole = set(_sole_budgets(conn, u["id"]))
+    mine = conn.execute("SELECT b.id, b.name, (SELECT COUNT(*) FROM members x WHERE x.budget_id = b.id) AS people "
+                        "FROM budgets b JOIN members m ON m.budget_id = b.id AND m.user_id = ? "
+                        "ORDER BY b.name COLLATE NOCASE", (u["id"],)).fetchall()
+    if request.method == "GET":
+        return render_template("delete_account.html", page="settings", gone=[b for b in mine if b["id"] in sole],
+                               kept=[b for b in mine if b["id"] not in sole])
+    if request.form.get("confirm", "").strip().lower() != "delete":
+        flash("Type DELETE to confirm.")
+        return redirect(url_for("account_delete"))
+    username, email = u["username"], u["email"]
+    delete_account(u)
+    session.clear()
+    _tell_owner_deleted(username, email, "Budget")
+    body, code = message("Your account is deleted", "Your Budget account and your budgets are gone. Your Plex account and "
+                         "the other apps on %s aren't affected." % APP_NAME)
+    # Also clear what this browser kept offline (downloads, saved pages, the service worker).
+    return body, code, {"Clear-Site-Data": '"cache", "storage"'}
 
 
 @app.route("/more")

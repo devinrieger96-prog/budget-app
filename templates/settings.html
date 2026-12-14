@@ -100,5 +100,12 @@
   </form>
 </section>
 {% endif %}
+{% if not me.is_admin %}
+<section class="tile setcard danger-zone" id="delete-account">
+  <h2>Delete my account</h2>
+  <p class="muted">Deletes your Budget account, and every budget that's only yours. Budgets shared with others stay for them. Your Plex account and the other apps aren't affected.</p>
+  <a class="btn danger" href="{{ url_for('account_delete') }}">Delete My Account</a>
+</section>
+{% endif %}
 <form method="post" action="{{ url_for('logout') }}" class="showphone"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="u-w100 btn ghost">{{ icon('out') }}Sign Out</button></form>
 {% endblock %}

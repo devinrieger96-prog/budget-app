@@ -14,6 +14,12 @@ and phones.
   admin included, unless the owner shares it from *Settings* by Plex username or email (they're
   asked the next time they open Budget). Someone can have more than one budget and switch
   between them.
+- **Delete my account** (*Settings*, or the welcome page): after typing DELETE, a friend's account goes,
+  with every budget only they have (accounts, transactions, categories, rules, bills). Budgets shared with
+  others stay for them; if the person owned one, the longest-standing other member becomes its owner. With
+  the access list on, they also come off Budget's list in the invite app (`DELETE ?app=budget&…`), so coming
+  back needs a new invite; other apps and Plex aren't touched. You get a Pushover note if it's set up. The
+  owner's account can't be deleted.
 - **Budget.** A month at a time: categories in groups, with Budgeted, Spent and Available.
   *To Budget* shows money that doesn't have a job yet. Type an amount (simple sums like
   `120+45` work), move money between categories, hold money for next month, copy last month,

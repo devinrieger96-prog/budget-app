@@ -41,4 +41,5 @@
     <div><button class="btn ghost">{{ icon('upload') }}Bring It Over</button></div>
   </form>
 </section>
+{% if not current_user().is_admin %}<p class="small muted center"><a class="dangerlink" href="{{ url_for('account_delete') }}">Delete my account</a></p>{% endif %}
 {% endblock %}
