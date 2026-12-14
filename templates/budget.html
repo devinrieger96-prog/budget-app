@@ -75,10 +75,11 @@
 {% endif %}
 
 <div class="bgrids" data-budget data-month="{{ month }}" data-mode="{{ budget_mode() }}">
-<div class="bgrid">
+<div class="bgroups">
   <div class="brow bhead"><span>Category</span><span>Budgeted</span><span class="hspent">Spent</span><span>{{ 'Remaining' if tracking() else 'Available' }}</span></div>
   {% for g, cats in category_tree() if not g.is_income and (not g.hidden or show_hidden) %}
   {% set gt = p.groups[g.id] %}
+  <div class="bgrid">
   <div class="brow bgroup"><span class="gname">{{ g.name }}{% if g.hidden %} <span class="tag">Hidden</span>{% endif %}</span><span class="num" id="gb{{ g.id }}">{{ gt.bf }}</span><span class="num gspent" id="gs{{ g.id }}">{{ gt.sf }}</span><span class="num" id="ga{{ g.id }}">{{ gt.af }}</span></div>
   {% for c in cats if not c.hidden or show_hidden %}
   {% set x = p.cats[c.id] %}
@@ -92,8 +93,9 @@
     <span><span class="avail {{ 'pos' if x.available > 0 else 'neg' if x.available < 0 else '' }}" id="a{{ c.id }}">{{ x.af }}</span></span>
   </div>
   {% endfor %}
+  </div>
   {% else %}
-  <div class="brow"><span class="muted">No categories yet. <a href="{{ url_for('categories') }}">Add some</a>.</span></div>
+  <div class="bgrid"><div class="brow"><span class="muted">No categories yet. <a href="{{ url_for('categories') }}">Add some</a>.</span></div></div>
   {% endfor %}
 </div>
 
