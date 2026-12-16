@@ -77,7 +77,8 @@ and phones.
 - **Debt payoff.** Your cards and loans with their interest rates and minimums, and an extra amount a month:
   smallest balance first vs highest interest first vs minimums only, with debt-free dates and interest.
 - **Mortgage.** For a loan account: the regular payment and the extra you've paid (from the transfers into
-  it), the payoff date, what the extra payments have saved so far, and a what-if for paying more.
+  it), the payoff date, what the extra payments have saved so far, and a what-if for paying more. Payments
+  can be monthly, bi-weekly or accelerated bi-weekly, with the three compared side by side.
 - **Reports.** A Sankey diagram of where the money went (income sources into spending groups and categories,
   plus what was saved or taken from savings), spending by category, income and spending by month, and net worth
   over time. Pick this month, last month, the last 3, 6 or 12 months, this year or last year.

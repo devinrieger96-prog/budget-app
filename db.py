@@ -212,6 +212,9 @@ def init_db():
         conn.execute("ALTER TABLE budgets ADD COLUMN low_balance INTEGER NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE budgets ADD COLUMN forecast_accounts TEXT NOT NULL DEFAULT ''")
         conn.execute("ALTER TABLE budgets ADD COLUMN debt_extra INTEGER NOT NULL DEFAULT 0")  # paid on top of minimums
+    if "pay_freq" not in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
+        # A mortgage's payment schedule: monthly | biweekly | accelerated (bi-weekly, half the monthly payment).
+        conn.execute("ALTER TABLE accounts ADD COLUMN pay_freq TEXT NOT NULL DEFAULT 'monthly'")
     if "share_id" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
         # A bill split with a partner: their share goes to their category when it's added.
         conn.execute("ALTER TABLE schedules ADD COLUMN share_id INTEGER REFERENCES people(id) ON DELETE SET NULL")
