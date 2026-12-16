@@ -518,8 +518,16 @@ def post_schedule(conn, s, user_id, on=None):
             tid = add_transfer(conn, s["budget_id"], user_id, payee["transfer_account_id"], s["account_id"], date,
                                s["amount"], s["notes"], category_id=s["category_id"])
     else:
+        splits = None
+        person = conn.execute("SELECT * FROM people WHERE id = ?", (s["share_id"],)).fetchone() \
+            if "share_id" in s.keys() and s["share_id"] else None
+        if person:   # split with a partner: their part goes to their category
+            theirs = int(abs(s["amount"]) * person["share"] // 100) * (1 if s["amount"] >= 0 else -1)
+            if theirs and abs(theirs) < abs(s["amount"]):
+                splits = [{"amount": s["amount"] - theirs, "category_id": s["category_id"]},
+                          {"amount": theirs, "category_id": person["category_id"]}]
         tid = add_tx(conn, s["budget_id"], user_id, s["account_id"], date, s["amount"], s["payee_id"],
-                     s["category_id"], s["notes"], schedule_id=s["id"], learn=False)
+                     s["category_id"], s["notes"], schedule_id=s["id"], learn=False, splits=splits)
     advance_schedule(conn, s)
     return tid
 

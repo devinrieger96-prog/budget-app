@@ -70,6 +70,10 @@
 {% if uncategorized() %}
 <a class="notice" href="{{ url_for('transactions', uncategorized=1) }}">{{ icon('tag') }}<span class="grow">{{ uncategorized() }} transaction{{ 's' if uncategorized() != 1 }} need{{ 's' if uncategorized() == 1 }} a category. Until then {{ 'it isn\'t' if uncategorized() == 1 else 'they aren\'t' }} counted in the budget.</span>{{ icon('right') }}</a>
 {% endif %}
+{% set lb = low_balance() if month == this_month else none %}
+{% if lb %}
+<a class="notice" href="{{ url_for('forecast') }}">{{ icon('trend') }}<span class="grow">Heads up: your balance goes below {{ lb[2]|money }} on {{ fmt_day(lb[0]) }} ({{ lb[1]|money }}) with the bills coming up.</span>{{ icon('right') }}</a>
+{% endif %}
 {% if due_bills() %}
 <a class="notice info" href="{{ url_for('bills') }}">{{ icon('calendar') }}<span class="grow">{{ due_bills() }} bill{{ 's' if due_bills() != 1 }} due. Add {{ 'it' if due_bills() == 1 else 'them' }} when {{ 'it\'s' if due_bills() == 1 else 'they\'re' }} paid.</span>{{ icon('right') }}</a>
 {% endif %}
@@ -84,13 +88,14 @@
   {% for c in cats if not c.hidden or show_hidden %}
   {% set x = p.cats[c.id] %}
   <div class="brow bcat {{ 'hidden' if c.hidden }}" data-cat="{{ c.id }}" data-name="{{ c.name }}" data-group="{{ g.id }}">
-    <button type="button" class="cname" data-catsheet="{{ c.id }}"><span>{{ c.name }}</span>
+    {% set owner = partner_categories().get(c.id) %}
+    <button type="button" class="cname" data-catsheet="{{ c.id }}"><span>{{ c.name }}{% if owner %} <span class="tag owed">{{ owner }}'s tab</span>{% endif %}</span>
       <span class="csub" id="cs{{ c.id }}">{{ x.spent_pos }} spent</span>
       <span class="bar {{ 'done' if x.goal and x.goal.frac >= 1 }}" id="cg{{ c.id }}" {{ 'hidden' if not x.goal }} title="{{ 'Goal: ' ~ x.goal.target if x.goal }}"><i data-w="{{ ((x.goal.frac if x.goal else 0) * 100)|round(1) }}"></i></span>
     </button>
     <span><input class="amt" inputmode="decimal" value="{{ x.b }}" placeholder="0.00" data-amt="{{ c.id }}" aria-label="Budgeted for {{ c.name }}" enterkeyhint="next"></span>
     <span class="num spent" id="s{{ c.id }}">{{ x.sf }}</span>
-    <span><span class="avail {{ 'pos' if x.available > 0 else 'neg' if x.available < 0 else '' }}" id="a{{ c.id }}">{{ x.af }}</span></span>
+    <span><span class="avail {{ 'pos' if x.available > 0 else 'neg' if x.available < 0 else '' }} {{ 'owed' if owner }}" id="a{{ c.id }}" {% if owner %}title="Negative here is what {{ owner }} owes you, not overspending"{% endif %}>{{ x.af }}</span></span>
   </div>
   {% endfor %}
   </div>

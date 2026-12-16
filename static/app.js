@@ -123,6 +123,7 @@
       var split = !splitBox.hidden;
       $('[data-cat]', form).hidden = !needCat || split;
       $('[data-splitbtn]', form).hidden = transfer || !onBudget(f.account_id);
+      $$('[data-partnerbtn]', form).forEach(function (b) { b.hidden = transfer || !onBudget(f.account_id); });
       if (transfer && split) { splitBox.hidden = true; splitRows.innerHTML = ''; }
       splitLeft();
     };
@@ -150,9 +151,42 @@
       out.textContent = left === 0 ? 'All split' : left > 0 ? money(left) + ' left to split' : money(-left) + ' too much';
       out.style.color = left === 0 ? 'var(--green-text)' : 'var(--amber-text)';
     };
+    // Split with partner: their share goes to their category (their tab), the rest stays in yours.
+    var partnerInfo = {};
+    try { partnerInfo = JSON.parse(($('#partnerinfo') || {}).textContent || '{}'); } catch (err) { /* none */ }
+    var partnerRows = function () {
+      var p = partnerInfo[form.dataset.partner], rows = $$('.splitrow', splitRows);
+      if (!p || rows.length !== 2) return;
+      var total = cents(f.amount.value), theirs = Math.floor(total * p.share / 100);
+      rows[0].querySelector('input[name=split_amount]').value = ((total - theirs) / 100).toFixed(2);
+      rows[1].querySelector('input[name=split_amount]').value = (theirs / 100).toFixed(2);
+    };
+    var setPartner = function (id) {
+      form.dataset.partner = id || '';
+      var p = partnerInfo[id];
+      $('[data-partnernote]', form).textContent = p ? 'With ' + p.name + ' · ' + p.share + '% on their tab' : '';
+    };
+    var splitWithPartner = function (id) {
+      var p = partnerInfo[id];
+      if (!p) return;
+      var mine = f.category_id.value;
+      if (!mine || +mine === p.category_id) {
+        var firstRow = $('.splitrow select', splitRows);
+        mine = firstRow && +firstRow.value !== p.category_id ? firstRow.value : (payeeCats[f.payee.value.trim().toLowerCase()] || '');
+      }
+      splitRows.innerHTML = ''; splitBox.hidden = false;
+      addSplit(mine, ''); addSplit(p.category_id, '');
+      setPartner(id);
+      partnerRows();
+      sync();
+      if (!f.amount.value) f.amount.focus();
+    };
+    $$('[data-partnerbtn]', form).forEach(function (b) {
+      b.addEventListener('click', function () { splitWithPartner(b.dataset.partnerbtn); });
+    });
     var openTx = function (data) {
       form.reset();
-      splitRows.innerHTML = ''; splitBox.hidden = true;
+      splitRows.innerHTML = ''; splitBox.hidden = true; setPartner('');
       var edit = !!(data && data.id);
       $('#txtitle').textContent = edit ? 'Edit transaction' : 'Add a transaction';
       f.id.value = edit ? data.id : '';
@@ -177,6 +211,9 @@
       if (data && data.splits && data.splits.length) {
         splitBox.hidden = false;
         data.splits.forEach(function (s) { addSplit(s.category_id, s.amount); });
+        if (data.splits.length === 2) {
+          Object.keys(partnerInfo).forEach(function (id) { if (partnerInfo[id].category_id === data.splits[1].category_id) setPartner(id); });
+        }
       }
       sync();
       openDialog(sheet);
@@ -248,7 +285,11 @@
       if (e.target.name === 'account_id') sheet.dataset.lastAccount = f.account_id.value;
       sync();
     });
-    form.addEventListener('input', function (e) { if (/amount/.test(e.target.name)) splitLeft(); });
+    form.addEventListener('input', function (e) {
+      if (e.target.name === 'split_amount') setPartner('');
+      else if (e.target.name === 'amount' && form.dataset.partner) partnerRows();
+      if (/amount/.test(e.target.name)) splitLeft();
+    });
     f.payee.addEventListener('change', function () {
       var c = payeeCats[f.payee.value.trim().toLowerCase()];
       if (c && !f.category_id.value) f.category_id.value = c;
@@ -260,6 +301,7 @@
         addSplit();
         first.querySelector('select').focus();
       } else { splitBox.hidden = true; splitRows.innerHTML = ''; }
+      setPartner('');
       sync();
     });
     $('[data-addsplit]', form).addEventListener('click', function () {
@@ -270,7 +312,7 @@
     });
     splitRows.addEventListener('click', function (e) {
       var x = e.target.closest('[data-rmsplit]');
-      if (x) { x.closest('.splitrow').remove(); if (!splitRows.children.length) splitBox.hidden = true; sync(); }
+      if (x) { x.closest('.splitrow').remove(); setPartner(''); if (!splitRows.children.length) splitBox.hidden = true; sync(); }
     });
     document.addEventListener('click', function (e) {
       if (e.target.closest('[data-add]')) { e.preventDefault(); openTx(null); return; }
@@ -554,12 +596,25 @@
   }
 
   // ---------- bills ----------
+  // Adding a partner: start a new category for their half, or link the one already used for it.
+  var addPartner = $('[data-addpartner]');
+  if (addPartner) {
+    var howSync = function () {
+      var link = (addPartner.querySelector('input[name=how]:checked') || {}).value === 'link';
+      if ($('[data-howlink]', addPartner)) $('[data-howlink]', addPartner).hidden = !link;
+      $('[data-hownew]', addPartner).hidden = link;
+    };
+    addPartner.addEventListener('change', howSync);
+    howSync();
+  }
+
   var billForm = $('[data-billform]');
   if (billForm) {
     var billSync = function () {
       var k = billForm.querySelector('input[name=kind]:checked').value;
       $('[data-to]', billForm).hidden = k !== 'transfer';
       $('[data-payee]', billForm).hidden = k === 'transfer';
+      var sh = $('[data-share]', billForm); if (sh) sh.hidden = k === 'transfer';
     };
     billForm.addEventListener('change', billSync);
     billSync();
