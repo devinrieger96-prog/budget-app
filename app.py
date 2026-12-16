@@ -1848,7 +1848,7 @@ def payee_save():
 
 # ---------- reports ----------
 
-RANGES = [("this", "This month"), ("last", "Last month"), ("3", "Last 3 months"), ("ytd", "This year"),
+RANGES = [("this", "This month"), ("last", "Last month"), ("3", "Last 3 months"), ("6", "Last 6 months"), ("ytd", "This year"),
           ("12", "Last 12 months"), ("lastyear", "Last year")]
 
 
@@ -1858,6 +1858,8 @@ def _range(key):
         return money.month_add(m, -1), money.month_add(m, -1)
     if key == "3":
         return money.month_add(m, -2), m
+    if key == "6":
+        return money.month_add(m, -5), m
     if key == "ytd":
         return m[:4] + "-01", m
     if key == "12":
@@ -1884,7 +1886,7 @@ def reports():
     spending = [{"id": r["id"], "name": r["name"], "group": r["grp"], "amount": -r["s"]} for r in spend_rows if r["s"] < 0]
     total_spent = sum(s["amount"] for s in spending)
     # Income and spending by month, last 12 months (or the range if longer)
-    m_end = money.this_month() if key in ("this", "last", "3", "ytd", "12") else end
+    m_end = money.this_month() if key in ("this", "last", "3", "6", "ytd", "12") else end
     m_start = min(start, money.month_add(m_end, -11))
     flow = {m: {"income": 0, "spent": 0} for m in money.month_range(m_start, m_end)}
     for r in conn.execute(
@@ -1914,7 +1916,21 @@ def reports():
                    "value": run + sum(shares.get(ends[m], {}).values())})
     income_total = sum(f_["income"] for f_ in flow_list if start <= f_["month"] <= end)
     spent_total = sum(f_["spent"] for f_ in flow_list if start <= f_["month"] <= end)
-    chart = {"currency": cur(), "symbol": money.symbol(cur()),
+    # Where the money came from and went (the Sankey): income categories -> income -> groups -> categories
+    inc_rows = conn.execute(
+        "SELECT c.id, c.name, SUM(t.amount) AS s FROM transactions t JOIN accounts a ON a.id = t.account_id "
+        "JOIN categories c ON c.id = t.category_id JOIN groups g ON g.id = c.group_id WHERE t.budget_id = ? "
+        "AND a.on_budget = 1 AND t.is_parent = 0 AND g.is_income = 1 AND c.name != 'Starting balances' COLLATE NOCASE "
+        "AND t.date BETWEEN ? AND ? GROUP BY c.id ORDER BY s DESC", (b, lo, hi)).fetchall()
+    month = start if start == end else ""
+    sankey = {"income": [{"label": r["name"], "value": r["s"], "f": fmt(r["s"]),
+                          "href": url_for("transactions", category=r["id"], month=month)}
+                         for r in inc_rows if r["s"] > 0],
+              "spending": [{"label": s["name"], "group": s["group"], "value": s["amount"], "f": fmt(s["amount"]),
+                            "href": url_for("transactions", category=s["id"], month=month)} for s in spending]}
+    sankey_in = sum(x["value"] for x in sankey["income"])
+    sankey.update(fin=fmt(sankey_in), fout=fmt(total_spent), fdiff=fmt(abs(sankey_in - total_spent)))
+    chart = {"currency": cur(), "symbol": money.symbol(cur()), "sankey": sankey,
              "spending": [{"label": s["name"], "value": s["amount"], "f": fmt(s["amount"]),
                            "href": url_for("transactions", category=s["id"], month=start if start == end else "")}
                           for s in spending],
@@ -1922,7 +1938,7 @@ def reports():
              "networth": [dict(x, f=fmt(x["value"])) for x in nw]}
     return render_template("reports.html", page="reports", ranges=RANGES, key=key, start=start, end=end,
                            spending=spending, total_spent=total_spent, flow=flow_list, networth=nw,
-                           income_total=income_total, spent_total=spent_total, chart=json.dumps(chart))
+                           income_total=income_total, spent_total=spent_total, sankey=sankey, chart=json.dumps(chart).replace("<", "\\u003c"))
 
 
 # ---------- settings and sharing ----------
