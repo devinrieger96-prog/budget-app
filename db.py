@@ -245,6 +245,9 @@ def init_db():
         # details ('details') or taken from the account balance ('account').
         conn.execute("ALTER TABLE accounts ADD COLUMN loan_start_apr INTEGER NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE accounts ADD COLUMN loan_owed_from TEXT NOT NULL DEFAULT 'details'")
+    if "compounding" not in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
+        # How often a loan's interest compounds: semiannual | monthly, '' = by the budget's currency.
+        conn.execute("ALTER TABLE accounts ADD COLUMN compounding TEXT NOT NULL DEFAULT ''")
     if "share_id" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
         # A bill split with a partner: their share goes to their category when it's added.
         conn.execute("ALTER TABLE schedules ADD COLUMN share_id INTEGER REFERENCES people(id) ON DELETE SET NULL")

@@ -45,7 +45,7 @@
   <div class="head"><h2>Paid down</h2><span class="muted small">{% if m.start %}Started {{ money.month_name(m.start[:7]) }}{% endif %}{% if m.amort_end %} · {{ m.amort_years }}-year amortization, to {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}{% endif %}</span></div>
   {% set frac = (m.paid_down / m.original) if m.original else 0 %}
   <div class="bar big {{ 'done' if frac >= 1 }}"><i data-w="{{ (frac * 100)|round(1) }}"></i></div>
-  <p class="u-mt6"><b>{{ m.paid_down|money }}</b> of {{ m.original|money }} <span class="muted">({{ (frac * 100)|round(1) }}%)</span>{% if m.amort_end and m.now and not m.now.never %} · <span class="{{ 'pos' if month_after(today, m.now.months) < m.amort_end.strftime('%Y-%m') else 'neg' if month_after(today, m.now.months) > m.amort_end.strftime('%Y-%m') else 'muted' }}">{% set ahead = money.months_between(month_after(today, m.now.months), m.amort_end.strftime('%Y-%m')) %}{% if ahead == 0 %}On schedule{% else %}{{ span(ahead|abs) }} {{ 'ahead of' if ahead > 0 else 'behind' }} schedule{% endif %}</span>{% endif %}</p>
+  <p class="u-mt6"><b>{{ m.paid_down|money }}</b> of {{ m.original|money }} <span class="muted">({{ (frac * 100)|round(1) }}%)</span>{% if m.interest_paid %} · <span class="muted">{{ m.interest_paid|money }} interest paid so far</span>{% endif %}{% if m.amort_end and m.now and not m.now.never %} · <span class="{{ 'pos' if month_after(today, m.now.months) < m.amort_end.strftime('%Y-%m') else 'neg' if month_after(today, m.now.months) > m.amort_end.strftime('%Y-%m') else 'muted' }}">{% set ahead = money.months_between(month_after(today, m.now.months), m.amort_end.strftime('%Y-%m')) %}{% if ahead == 0 %}On schedule{% else %}{{ span(ahead|abs) }} {{ 'ahead of' if ahead > 0 else 'behind' }} schedule{% endif %}</span>{% endif %}</p>
 </section>
 {% endif %}
 {% if m.renewal %}
@@ -57,7 +57,7 @@
 {% if m.without and m.now and not m.now.never and not m.without.never %}
 {% set saved = m.without.months - m.now.months %}
 {% set rcut = (m.without.renew_payment or 0) - (m.now.renew_payment or 0) %}
-<div class="notice info">{{ icon('check') }}<span class="grow">Your extra payments {% if m.owed_from == 'details' %}took <b>{{ (m.without_owed - m.owed)|money }}</b> off what you owe, {% endif %}save about <b>{{ (m.without.interest - m.now.interest)|money }}</b> in interest{% if rcut > 0 and m.now.renew_payment > m.regular %} and lower the payment at renewal by about <b>{{ rcut|money }}</b>{% endif %}{% if saved > 0 %}, and take <b>{{ span(saved) }}</b> off (without them it'd be paid off in {{ money.month_name(month_after(today, m.without.months)) }}){% endif %}.{% if rcut > 0 and m.now.renew_payment > m.regular %} The renewal resets the payment to finish by {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}, so extra paid now lowers that payment rather than the payoff date.{% endif %}</span></div>
+<div class="notice info">{{ icon('check') }}<span class="grow">Your extra payments {% if m.owed_from == 'details' %}took <b>{{ (m.without_owed - m.owed)|money }}</b> off what you owe, {% endif %}save about <b>{{ m.interest_saved|money }}</b> in interest over the loan{% if rcut > 0 and m.now.renew_payment > m.regular %} and lower the payment at renewal by about <b>{{ rcut|money }}</b>{% endif %}{% if saved > 0 %}, and take <b>{{ span(saved) }}</b> off (without them it'd be paid off in {{ money.month_name(month_after(today, m.without.months)) }}){% endif %}.{% if rcut > 0 and m.now.renew_payment > m.regular %} The renewal resets the payment to finish by {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}, so extra paid now lowers that payment rather than the payoff date.{% endif %}</span></div>
 {% elif m.now and m.now.never %}
 <div class="notice">{{ icon('trend') }}<span class="grow">The regular payment doesn't cover the interest, so this never gets paid off. Check the rate and payment.</span></div>
 {% endif %}
@@ -209,6 +209,7 @@
     <input type="hidden" name="id" value="{{ a.id }}">
     <div class="sheethead"><h2>{{ a.name }}</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
     <label>Payment schedule<select name="freq_{{ a.id }}">{% for k, v in pay_freqs.items() %}<option value="{{ k }}" {{ 'selected' if k == m.freq }}>{{ v[0] }}</option>{% endfor %}</select></label>
+    <label>Interest compounds<select name="comp_{{ a.id }}">{% for k, v in compoundings.items() %}<option value="{{ k }}" {{ 'selected' if k == m.comp_key }}>{{ v[0] }}</option>{% endfor %}</select></label>
     <div class="formgrid">
       <label>Interest rate (%)<input name="apr_{{ a.id }}" inputmode="decimal" value="{{ '%.2f'|format(a.apr / 100) if a.apr else '' }}" placeholder="e.g. 4.79"></label>
       <label>Each payment<input name="min_{{ a.id }}" inputmode="decimal" value="{{ a.min_payment|input }}" placeholder="{{ m.regular|input if m.regular_guessed else '' }}"></label>
