@@ -220,5 +220,12 @@ def init_db():
         # Debt payoff: the interest rate (hundredths of a percent, 1999 = 19.99%) and the minimum monthly payment.
         conn.execute("ALTER TABLE accounts ADD COLUMN apr INTEGER NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE accounts ADD COLUMN min_payment INTEGER NOT NULL DEFAULT 0")
+    ccols = {r[1] for r in conn.execute("PRAGMA table_info(categories)")}
+    if "goal_kind" not in ccols:
+        # Savings goals (goal_type 'save'): what it's for, the amount to put in each month, and an account whose
+        # balance counts as what's saved.
+        conn.execute("ALTER TABLE categories ADD COLUMN goal_kind TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE categories ADD COLUMN goal_monthly INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE categories ADD COLUMN goal_account INTEGER REFERENCES accounts(id) ON DELETE SET NULL")
     conn.commit()
     conn.close()

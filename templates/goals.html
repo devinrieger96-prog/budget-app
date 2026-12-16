@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}Savings goals · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Savings goals{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>Savings goals</h1>
+  <a class="btn" href="{{ url_for('goals_page', new='savings') }}">{{ icon('plus') }}<span>New goal</span></a></div>
+<p class="lead">Save up for something: an emergency fund, a trip, or just a number in savings. Each goal is a line on your budget under Goals. Budget to it each month and watch it fill up.</p>
+
+{% if goals %}
+<div class="stats compact">
+  <div class="tile stat"><div class="statlabel">Saved so far</div><div class="statnum num">{{ totals.saved|money }}</div><div class="muted small">of {{ totals.target|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Put in this month</div><div class="statnum num">{{ totals.this_month|money }}</div><div class="muted small"><a href="{{ url_for('budget_month', month=month) }}">On the budget</a></div></div>
+  <div class="tile stat"><div class="statlabel">Planned a month</div><div class="statnum num">{{ totals.planned|money }}</div><div class="muted small">to stay on track</div></div>
+</div>
+
+<div class="goalcards">
+  {% for x in goals %}
+  <section class="tile goalcard {{ x.status }}">
+    <div class="goalhead">
+      <span class="goalicon k-{{ x.kind }}">{{ icon(kind_icons.get(x.kind, 'piggy')) }}</span>
+      <div class="grow"><h2>{{ x.name }}</h2><div class="muted small">{{ kind_labels.get(x.kind, 'Savings target') }}{% if x.account %} · in {{ x.account.name }}{% endif %}</div></div>
+      <a class="iconbtn" href="{{ url_for('goals_page', edit=x.id) }}" aria-label="Edit {{ x.name }}">{{ icon('edit') }}</a>
+    </div>
+    <div class="goalamt"><b class="num">{{ x.saved|money }}</b> <span class="muted">of {{ x.target|money }}</span></div>
+    <span class="bar big {{ 'done' if x.status == 'reached' }}" role="progressbar" aria-valuenow="{{ (x.frac * 100)|round|int }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ x.name }} progress"><i data-w="{{ (x.frac * 100)|round(1) }}"></i></span>
+    <div class="goalpct muted small"><span>{{ (x.frac * 100)|round|int }}%</span><span>{% if x.left %}{{ x.left|money }} to go{% else %}Done{% endif %}</span></div>
+    <ul class="rows">
+      {% if x.status == 'reached' %}
+      <li><span class="rowmain"><span class="tag good">{{ icon('check') }}Reached</span></span><span class="muted small">{{ 'Spend it, or keep it topped up.' if x.kind != 'emergency' else 'Keep it for a rainy day.' }}</span></li>
+      {% else %}
+      {% if x.by_month %}<li><span class="rowmain">Target date</span><span>{{ money.month_name(x.by_month) }}</span></li>{% endif %}
+      {% if x.need is not none %}<li><span class="rowmain">Needed a month</span><span class="num">{{ x.need|money }}</span></li>{% endif %}
+      {% if x.monthly %}<li><span class="rowmain">You put in</span><span class="num">{{ x.monthly|money }} a month</span></li>{% endif %}
+      <li><span class="rowmain">This month</span><span class="num {{ 'pos' if x.this_month > 0 }}">{{ x.this_month|money }}</span></li>
+      <li><span class="rowmain">Reached</span><span>{% if x.reach %}{{ money.month_name(x.reach) }}{% else %}<span class="muted">Budget to it to see when</span>{% endif %}</span></li>
+      {% endif %}
+    </ul>
+    {% if x.status == 'on_track' and x.by_month %}<p class="goalnote"><span class="tag good">On track</span></p>
+    {% elif x.status == 'behind' %}<p class="goalnote"><span class="tag warn">Behind</span> {% if x.need %}Put in {{ x.need|money }} a month to make {{ money.month_name(x.by_month, short=True) }}.{% endif %}</p>
+    {% elif x.status == 'late' %}<p class="goalnote"><span class="tag warn">Past the date</span> Move the date, or fill the last {{ x.left|money }}.</p>{% endif %}
+  </section>
+  {% endfor %}
+  <a class="tile goaladd" href="{{ url_for('goals_page', new='savings') }}">{{ icon('plus') }}<span>Add a goal</span></a>
+</div>
+<p class="muted small">Money budgeted to a goal stays in it month to month, so what's saved is the category's balance (or the account's, if a goal counts an account). <b>Fill up to goals</b> on the budget puts in this month's amount for every goal.</p>
+{% else %}
+<section class="tile hero">
+  <div class="emptyart">{{ icon('piggy') }}</div>
+  <h2>What are you saving for?</h2>
+  <p class="muted">Pick one to start. You can have as many goals as you like.</p>
+  <div class="goalstarts">
+    {% for k, label, ic in kinds %}
+    <a class="goalstart" href="{{ url_for('goals_page', new=k) }}"><span class="goalicon k-{{ k }}">{{ icon(ic) }}</span><b>{{ label }}</b>
+      <span class="muted small">{% if k == 'emergency' %}3 to 6 months of spending, for when life happens{% elif k == 'vacation' %}A trip, saved for by the time you go{% elif k == 'savings' %}A set amount in savings{% else %}A car, a couch, a down payment{% endif %}</span></a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% set e = edit %}
+{% set k0 = e.kind if e else (new_kind if new_kind in kind_labels else 'savings') %}
+<dialog id="goalsheet" class="sheet wide" {{ 'data-autoopen' if e or new_kind }}>
+  <form method="post" action="{{ url_for('goals_save') }}" data-goalform data-spend="{{ spend|input }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% if e %}<input type="hidden" name="id" value="{{ e.id }}">{% endif %}
+    <div class="sheethead"><h2>{{ 'Edit ' ~ e.name if e else 'New savings goal' }}</h2><a class="iconbtn" href="{{ url_for('goals_page') }}" data-close aria-label="Close">{{ icon('x') }}</a></div>
+    <div class="formstack">
+      <div class="chips" role="radiogroup" aria-label="What it's for">
+        {% for k, label, ic in kinds %}<label class="chip kindchip"><input type="radio" name="kind" value="{{ k }}" data-label="{{ label }}" {{ 'checked' if k == k0 }}>{{ icon(ic) }}{{ label }}</label>{% endfor %}
+      </div>
+      <div class="formgrid">
+        <label>Name<input name="name" maxlength="60" value="{{ e.name if e else ('' if k0 == 'savings' else kind_labels[k0]) }}" placeholder="e.g. Japan trip, New car" required {{ 'autofocus' if not e }}></label>
+        <label>Amount to save<input name="target" inputmode="decimal" value="{{ e.target|input if e else '' }}" placeholder="0.00" required></label>
+      </div>
+      <div class="emergencyhint" data-forkind="emergency" {{ 'hidden' if k0 != 'emergency' }}>
+        {% if spend %}
+        <span class="muted small">You spend about {{ spend|money }} a month. Most people aim for</span>
+        {% set sug = ((spend * 3 / 10000)|round(0, 'ceil') * 10000)|int %}<button type="button" class="chip" data-target="{{ sug|input }}">3 months · {{ sug|money }}</button>
+        {% set sug = ((spend * 6 / 10000)|round(0, 'ceil') * 10000)|int %}<button type="button" class="chip" data-target="{{ sug|input }}">6 months · {{ sug|money }}</button>
+        {% else %}<span class="muted small">Most people aim for 3 to 6 months of spending.</span>{% endif %}
+      </div>
+      <div class="formgrid">
+        <label>By when<input type="month" name="by_month" value="{{ e.by_month or '' if e else '' }}" min="{{ month }}"></label>
+        <label>Put in each month<input name="monthly" inputmode="decimal" value="{{ e.monthly|input if e and e.monthly else '' }}" placeholder="0.00" data-monthly data-saved="{{ (e.saved - (0 if e.account else e.this_month))|input if e else '0' }}" data-month="{{ month }}"></label>
+      </div>
+      <p class="muted small u-m0" data-goalhelp>Both are optional. Set a date and it works out the monthly amount, or set a monthly amount and it works out the date. This becomes the goal on its budget line.</p>
+      <details class="more"><summary>{{ icon('right') }}Where the money is</summary>
+        <div class="formstack">
+          {% if not e %}
+          <label>Start from<select name="category">
+            <option value="">A new line under Goals</option>
+            {% for c in adoptable %}<option value="{{ c.id }}" {{ 'selected' if (k0 == 'emergency' and c.name|lower == 'emergency fund') or (k0 == 'vacation' and c.name|lower in ('travel', 'vacation')) }}>{{ c.name }} (moves to Goals, money and all)</option>{% endfor %}
+          </select></label>
+          {% endif %}
+          <label>Count what's saved from<select name="account">
+            <option value="">Its budget line (money budgeted to it, less spent)</option>
+            {% for a in savings %}<option value="{{ a.id }}" {{ 'selected' if e and e.account_id == a.id }}>The balance of {{ a.name }} ({{ a.balance|money }})</option>{% endfor %}
+          </select></label>
+          <p class="muted small u-m0">Pick an account if the money for this goal sits in its own savings account.</p>
+        </div>
+      </details>
+    </div>
+    <div class="sheetbtns">
+      {% if e %}<button class="btn ghost danger" name="action" value="stop" formnovalidate data-confirm-click="Stop tracking this goal? Its line and money stay on the budget.">Stop tracking</button>{% endif %}
+      <span class="grow"></span><a class="btn ghost" href="{{ url_for('goals_page') }}" data-close>Cancel</a><button class="btn" name="action" value="save">{{ 'Save' if e else 'Add Goal' }}</button></div>
+  </form>
+</dialog>
+{% endblock %}

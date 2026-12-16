@@ -70,6 +70,10 @@ and phones.
   charges Budget found. Set a warning level; if the balance is heading below it, the Budget page says so.
 - **Subscriptions.** Charges that repeat weekly to yearly at a steady price, with what they cost a year,
   price increases, and a button to make one a bill. Hide anything that isn't a subscription.
+- **Savings goals.** Save up for an emergency fund (with 3 and 6 months of your spending suggested), a vacation,
+  a set amount in savings or something to buy. Each goal is a line on the budget under Goals: budget what to put
+  in each month (or set a date and it works out the amount), and see what's saved, what's left, and when you'll
+  get there. A goal can count a savings account's balance instead.
 - **Debt payoff.** Your cards and loans with their interest rates and minimums, and an extra amount a month:
   smallest balance first vs highest interest first vs minimums only, with debt-free dates and interest.
 - **Mortgage.** For a loan account: the regular payment and the extra you've paid (from the transfers into

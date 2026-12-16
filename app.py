@@ -24,6 +24,7 @@ import actual
 import avatars
 import backup
 import engine
+import goals
 import importers
 import invest
 import money
@@ -912,14 +913,19 @@ def category_save():
         if act == "edit":
             group = conn.execute("SELECT id FROM groups WHERE id = ? AND budget_id = ?",
                                  (f.get("group", type=int), b)).fetchone()
-            goal_type = f.get("goal_type") if f.get("goal_type") in ("", "monthly", "by_date", "balance") else ""
+            goal_type = f.get("goal_type") if f.get("goal_type") in ("", "monthly", "by_date", "balance", "save") else ""
             goal_month = f.get("goal_month", "")[:7] if money.valid_month(f.get("goal_month", "")[:7]) else None
             conn.execute("UPDATE categories SET name = ?, group_id = ?, hidden = ?, carry_negative = ?, goal_type = ?, "
                          "goal_amount = ?, goal_month = ?, note = ? WHERE id = ?",
                          (name or c["name"], group["id"] if group else c["group_id"], 1 if f.get("hidden") else 0,
                           1 if f.get("carry_negative") else 0, goal_type,
                           max(0, money.parse(f.get("goal_amount"), 0)) if goal_type else 0,
-                          goal_month if goal_type == "by_date" else None, (f.get("note") or "")[:300], cid))
+                          goal_month if goal_type in ("by_date", "save") else None, (f.get("note") or "")[:300], cid))
+            if goal_type != "save":   # no longer a savings goal: forget what it was for
+                conn.execute("UPDATE categories SET goal_kind = '', goal_monthly = 0, goal_account = NULL WHERE id = ?",
+                             (cid,))
+            elif not c["goal_kind"]:
+                conn.execute("UPDATE categories SET goal_kind = 'savings' WHERE id = ?", (cid,))
             flash("Saved %s." % (name or c["name"]))
         elif act == "delete":
             to = f.get("move_to", type=int)
@@ -2187,6 +2193,62 @@ def mortgage():
             money.month_name(plans.month_after(today, i + 1), short=True) for i in range(n)], "series": series}
     return render_template("mortgage.html", page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
                            whatif=whatif, today=today, month_after=plans.month_after, chart=json.dumps(chart))
+
+
+# ---------- savings goals ----------
+
+@app.route("/goals")
+@login_required
+def goals_page():
+    m = money.this_month()
+    conn = db()
+    data = engine.compute(conn, bid(), m)[m]
+    gl = goals.goal_list(conn, bid(), data, m, accounts_list())
+    skip = [x["id"] for x in gl] + [r["category_id"] for r in conn.execute(
+        "SELECT category_id FROM people WHERE budget_id = ?", (bid(),))]
+    spend = goals.monthly_spending(conn, bid(), m, skip)
+    goal_ids = {x["id"] for x in gl}
+    # Categories that could become a goal: the starter "Emergency fund" and "Travel" ones, say.
+    adoptable = [c for gr, cs in category_tree() if not gr["is_income"] for c in cs if c["id"] not in goal_ids]
+    savings = [a for a in accounts_list(include_closed=False) if a["kind"] in ("savings", "investment", "checking", "cash")]
+    edit = next((x for x in gl if x["id"] == request.args.get("edit", type=int)), None)
+    return render_template("goals.html", page="goals", goals=gl, totals=goals.totals(gl), spend=spend, month=m,
+                           adoptable=adoptable, savings=savings, kinds=goals.KINDS, kind_labels=goals.KIND_LABELS,
+                           kind_icons=goals.KIND_ICONS, edit=edit, new_kind=request.args.get("new"))
+
+
+@app.route("/goals/save", methods=["POST"])
+@login_required
+def goals_save():
+    f, conn, b = request.form, db(), bid()
+    act = f.get("action")
+    cid = f.get("id", type=int)
+    if cid and not _own_category(cid):
+        abort(404)
+    if act == "stop" and cid:
+        goals.stop_goal(conn, b, cid)
+        conn.commit()
+        flash("It's not a goal any more. The category and its money are still on the budget.")
+        return redirect(url_for("goals_page"))
+    name = engine.clean_name(f.get("name"), 60)
+    target = abs(money.parse(f.get("target"), 0) or 0)
+    if not name or target <= 0:
+        flash("Give the goal a name and an amount to save.")
+        return redirect(url_for("goals_page", new=f.get("kind") or "savings"))
+    by = (f.get("by_month") or "")[:7]
+    by = by if money.valid_month(by) else None
+    monthly = abs(money.parse(f.get("monthly"), 0) or 0)
+    acct = f.get("account", type=int)
+    if acct and acct not in {a["id"] for a in accounts_list()}:
+        acct = None
+    use = f.get("category", type=int)
+    adopt = bool(not cid and use and _own_category(use))
+    new = not cid
+    cid = goals.save_goal(conn, b, name, f.get("kind"), target, by, monthly, acct, use if adopt else cid, adopt=adopt)
+    conn.commit()
+    flash(("Added %s. It's on the budget under Goals: budget to it each month to fill it up." if new else
+           "Saved %s.") % name)
+    return redirect(url_for("goals_page"))
 
 
 # ---------- settings and sharing ----------

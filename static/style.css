@@ -734,3 +734,32 @@ button.notice{border:0;width:100%;text-align:left;cursor:pointer;font:inherit;fo
   .debttable input.amt{width:100%;max-width:none;display:block;margin:0}
   .subrow .btnrow{width:100%;justify-content:flex-end}
 }
+/* Savings goals */
+.goalcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}
+.goalcard{display:flex;flex-direction:column;gap:10px}
+.goalcard.reached{border-color:rgba(74,222,128,.35)}
+.goalhead{display:flex;align-items:center;gap:12px}
+.goalhead h2{margin:0;font-size:19px}
+.goalicon{width:42px;height:42px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;flex:none;background:rgba(var(--accent-rgb),.16);color:var(--accent-hi)}
+.goalicon .ic{width:22px;height:22px}
+.goalicon.k-emergency{background:var(--red-bg);color:var(--red-text)}
+.goalicon.k-vacation{background:var(--blue-bg);color:var(--blue-text)}
+.goalicon.k-purchase{background:var(--amber-bg);color:var(--amber-text)}
+.goalamt b{font:700 28px "Space Grotesk",Inter,sans-serif}
+.bar.big{height:10px;width:100%;border-radius:6px}.bar.big i{border-radius:6px}
+.goalpct{display:flex;justify-content:space-between;margin-top:-4px}
+.goalcard .rows{margin:0}
+.goalnote{margin:0;font-size:14px;color:var(--muted)}
+.goalnote .tag{margin-right:6px}
+.tag .ic{width:13px;height:13px;margin-right:4px}
+.goaladd{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:180px;color:var(--muted);text-decoration:none;border-style:dashed}
+.goaladd:hover{color:var(--text);border-color:rgba(var(--accent-rgb),.5)}
+.goaladd .ic{width:28px;height:28px}
+.goalstarts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:18px;text-align:left}
+.goalstart{display:flex;flex-direction:column;gap:6px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--pill);color:var(--text);text-decoration:none}
+.goalstart:hover{border-color:rgba(var(--accent-rgb),.5)}
+.kindchip{flex-direction:row;cursor:pointer}
+.kindchip input{position:absolute;opacity:0;pointer-events:none}
+.kindchip:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.emergencyhint{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.emergencyhint[hidden]{display:none}
