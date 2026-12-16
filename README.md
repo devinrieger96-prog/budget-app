@@ -35,9 +35,21 @@ and phones.
 - **Accounts.** Chequing, savings, credit cards, cash, loans, investments and more. On-budget
   accounts feed the budget; off-budget ones (investments, mortgage) only count toward net worth.
   Reconcile against your statement, close old accounts.
+- **Investments.** In an investment account, add each stock, ETF or fund you buy or sell (symbol search,
+  and the day's closing price filled in). The account is then worth its cash plus its shares at today's
+  price, and that flows into the sidebar, Accounts and net worth. Prices come from Yahoo Finance (no key)
+  every 15 minutes (`PRICE_REFRESH_MINUTES`), splits are followed, and shares in another currency are
+  converted at the day's rate. Each account and the *Investments* page show holdings (shares, average cost,
+  today's change, gain) and a performance chart (worth against money put in, 1M to All). A buy can come out
+  of the account's cash and a sale can go back in; something Yahoo doesn't know (a GIC) can have its price
+  typed in.
 - **Transactions.** Add from anywhere with the *+* button. Splits across categories, transfers
   between accounts, cleared ticks, search and filters, bulk edit and delete, and CSV export.
   Payees remember their last category.
+- **Scan a receipt.** In *Add a transaction*, tap *Scan a receipt* and take (or choose) a photo. The store,
+  date and total are read off it and filled in, along with the store's usual category or whatever your
+  rules say, ready to check and save. The photo is read on the server with Tesseract (the same reader as
+  Pantry's recipe photos), never sent anywhere else, and isn't kept.
 - **Imports.** Upload a CSV, OFX/QFX or QIF file from your bank. Columns are guessed and can be
   changed, duplicates and transactions you already typed in are matched, and rules run on
   everything that comes in.
@@ -47,7 +59,24 @@ and phones.
   notes, amount or account and actions that set the payee, category or notes.
 - **Bills.** Repeating transactions (weekly to yearly). Post them when they come out, skip one,
   or let them post themselves on the day.
-- **Reports.** Spending by category, income and spending by month, and net worth over time.
+- **Split with partner.** For costs you share (rent, utilities, groceries). Add your partner once with their
+  usual share (50% by default). When adding a transaction, **Split with partner** puts their part on their tab;
+  the ordinary **Split** across categories still works as before. Bills can be split too, and transactions
+  you've already imported can be ticked and split all at once. Their tab lives in its own category (it carries
+  its negative balance from month to month, so it isn't counted as overspending), and *Settle up* records
+  their payment back. Coming from Actual or YNAB with a "Neil's half" category? Link that category when you
+  add them and its history becomes their running tab.
+- **Forecast.** Your chequing balance day by day for the next 60 days, from bills, paycheques and repeating
+  charges Budget found. Set a warning level; if the balance is heading below it, the Budget page says so.
+- **Subscriptions.** Charges that repeat weekly to yearly at a steady price, with what they cost a year,
+  price increases, and a button to make one a bill. Hide anything that isn't a subscription.
+- **Debt payoff.** Your cards and loans with their interest rates and minimums, and an extra amount a month:
+  smallest balance first vs highest interest first vs minimums only, with debt-free dates and interest.
+- **Mortgage.** For a loan account: the regular payment and the extra you've paid (from the transfers into
+  it), the payoff date, what the extra payments have saved so far, and a what-if for paying more.
+- **Reports.** A Sankey diagram of where the money went (income sources into spending groups and categories,
+  plus what was saved or taken from savings), spending by category, income and spending by month, and net worth
+  over time. Pick this month, last month, the last 3, 6 or 12 months, this year or last year.
 - **App colour** in Settings (the same eight as the Music app).
 - **Installs like an app** on phones and computers (Chrome/Edge: *Install app*; iPhone: Share →
   *Add to Home Screen*). Phones get a bottom tab bar and bottom-sheet dialogs; computers get a

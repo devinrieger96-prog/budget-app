@@ -123,6 +123,7 @@
       var split = !splitBox.hidden;
       $('[data-cat]', form).hidden = !needCat || split;
       $('[data-splitbtn]', form).hidden = transfer || !onBudget(f.account_id);
+      $$('[data-partnerbtn]', form).forEach(function (b) { b.hidden = transfer || !onBudget(f.account_id); });
       if (transfer && split) { splitBox.hidden = true; splitRows.innerHTML = ''; }
       splitLeft();
     };
@@ -150,9 +151,42 @@
       out.textContent = left === 0 ? 'All split' : left > 0 ? money(left) + ' left to split' : money(-left) + ' too much';
       out.style.color = left === 0 ? 'var(--green-text)' : 'var(--amber-text)';
     };
+    // Split with partner: their share goes to their category (their tab), the rest stays in yours.
+    var partnerInfo = {};
+    try { partnerInfo = JSON.parse(($('#partnerinfo') || {}).textContent || '{}'); } catch (err) { /* none */ }
+    var partnerRows = function () {
+      var p = partnerInfo[form.dataset.partner], rows = $$('.splitrow', splitRows);
+      if (!p || rows.length !== 2) return;
+      var total = cents(f.amount.value), theirs = Math.floor(total * p.share / 100);
+      rows[0].querySelector('input[name=split_amount]').value = ((total - theirs) / 100).toFixed(2);
+      rows[1].querySelector('input[name=split_amount]').value = (theirs / 100).toFixed(2);
+    };
+    var setPartner = function (id) {
+      form.dataset.partner = id || '';
+      var p = partnerInfo[id];
+      $('[data-partnernote]', form).textContent = p ? 'With ' + p.name + ' · ' + p.share + '% on their tab' : '';
+    };
+    var splitWithPartner = function (id) {
+      var p = partnerInfo[id];
+      if (!p) return;
+      var mine = f.category_id.value;
+      if (!mine || +mine === p.category_id) {
+        var firstRow = $('.splitrow select', splitRows);
+        mine = firstRow && +firstRow.value !== p.category_id ? firstRow.value : (payeeCats[f.payee.value.trim().toLowerCase()] || '');
+      }
+      splitRows.innerHTML = ''; splitBox.hidden = false;
+      addSplit(mine, ''); addSplit(p.category_id, '');
+      setPartner(id);
+      partnerRows();
+      sync();
+      if (!f.amount.value) f.amount.focus();
+    };
+    $$('[data-partnerbtn]', form).forEach(function (b) {
+      b.addEventListener('click', function () { splitWithPartner(b.dataset.partnerbtn); });
+    });
     var openTx = function (data) {
       form.reset();
-      splitRows.innerHTML = ''; splitBox.hidden = true;
+      splitRows.innerHTML = ''; splitBox.hidden = true; setPartner('');
       var edit = !!(data && data.id);
       $('#txtitle').textContent = edit ? 'Edit transaction' : 'Add a transaction';
       f.id.value = edit ? data.id : '';
@@ -168,6 +202,8 @@
       f.notes.value = (data && data.notes) || '';
       f.cleared.checked = !!(data && data.cleared);
       $('[data-delete]', form).hidden = !edit;
+      $('[data-scanrow]', form).hidden = edit;
+      scanReset();
       $('[data-reconciled]', form).hidden = !(data && data.reconciled);
       var imp = $('[data-imported]', form);
       imp.hidden = !(data && data.imported);
@@ -175,17 +211,85 @@
       if (data && data.splits && data.splits.length) {
         splitBox.hidden = false;
         data.splits.forEach(function (s) { addSplit(s.category_id, s.amount); });
+        if (data.splits.length === 2) {
+          Object.keys(partnerInfo).forEach(function (id) { if (partnerInfo[id].category_id === data.splits[1].category_id) setPartner(id); });
+        }
       }
       sync();
       openDialog(sheet);
       if (!edit) setTimeout(function () { f.amount.focus(); }, 60);
     };
     window.openTx = openTx;
+
+    // Scan a receipt: the photo is made smaller on the phone (quicker to send), read on the server, and
+    // what it found is filled in here to check before saving. The photo isn't kept.
+    var scanRow = $('[data-scanrow]', form), scanIn = $('[data-receipt]', form), scanStatus = $('[data-scanstatus]', form);
+    var scanNote = $('[data-scannote]', form), scanText = $('[data-scantext]', form);
+    function scanReset() {
+      scanRow.classList.remove('busy'); scanStatus.textContent = '';
+      scanNote.hidden = true; scanNote.textContent = '';
+      scanText.hidden = true; scanText.open = false; $('pre', scanText).textContent = '';
+    }
+    var shrink = function (file) {
+      if (!window.createImageBitmap) return Promise.resolve(file);
+      return createImageBitmap(file, {imageOrientation: 'from-image'}).then(function (bmp) {
+        var scale = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+        var c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.88); });
+      }).then(function (blob) { return blob && blob.size < file.size ? blob : file; })
+        .catch(function () { return file; });   // a kind of photo this browser can't draw: send it as it is
+    };
+    scanIn.addEventListener('change', function () {
+      var file = scanIn.files[0];
+      scanIn.value = '';
+      if (!file) return;
+      if (!navigator.onLine) { toast('Reading a receipt needs a connection. Try again when you\'re back online.'); return; }
+      scanReset();
+      scanRow.classList.add('busy');
+      scanStatus.textContent = 'Reading your receipt… this takes a few seconds.';
+      shrink(file).then(function (photo) {
+        var body = new FormData();
+        body.append('photo', photo, 'receipt.jpg');
+        body.append('account_id', f.account_id.value);
+        return fetch('/api/receipt', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-Token': CSRF}, body: body});
+      }).then(function (r) {
+        return r.json().catch(function () { return {error: r.status === 413 ? 'That photo is too big.' : 'Something went wrong. Try again.'}; })
+          .then(function (j) { if (!r.ok || j.error) throw new Error(j.error || 'Something went wrong.'); return j; });
+      }).then(function (j) {
+        scanRow.classList.remove('busy'); scanStatus.textContent = '';
+        form.querySelector('input[name=kind][value=out]').checked = true;
+        if (j.amount) f.amount.value = j.amount;
+        if (j.date) f.date.value = j.date;
+        if (j.payee) f.payee.value = j.payee;
+        var cat = j.category_id || payeeCats[(j.payee || '').toLowerCase()];
+        if (cat) f.category_id.value = cat;
+        sync();
+        var missing = [];
+        if (!j.amount) missing.push('the total');
+        if (!j.date) missing.push('the date');
+        if (!j.payee) missing.push('the store');
+        scanNote.textContent = missing.length
+          ? 'Filled in what Budget could read. Couldn\'t find ' + missing.join(' or ').replace(/ or (?=.* or )/, ', ') + ', so check that before saving.'
+          : 'Filled in from your receipt. Check the amount and date, then save.';
+        scanNote.classList.add('info'); scanNote.hidden = false;
+        if (j.lines && j.lines.length) { $('pre', scanText).textContent = j.lines.join('\n'); scanText.hidden = false; }
+        if (!j.amount) f.amount.focus();
+      }).catch(function (err) {
+        scanRow.classList.remove('busy'); scanStatus.textContent = '';
+        scanNote.textContent = err.message; scanNote.classList.remove('info'); scanNote.hidden = false;
+      });
+    });
     form.addEventListener('change', function (e) {
       if (e.target.name === 'account_id') sheet.dataset.lastAccount = f.account_id.value;
       sync();
     });
-    form.addEventListener('input', function (e) { if (/amount/.test(e.target.name)) splitLeft(); });
+    form.addEventListener('input', function (e) {
+      if (e.target.name === 'split_amount') setPartner('');
+      else if (e.target.name === 'amount' && form.dataset.partner) partnerRows();
+      if (/amount/.test(e.target.name)) splitLeft();
+    });
     f.payee.addEventListener('change', function () {
       var c = payeeCats[f.payee.value.trim().toLowerCase()];
       if (c && !f.category_id.value) f.category_id.value = c;
@@ -197,6 +301,7 @@
         addSplit();
         first.querySelector('select').focus();
       } else { splitBox.hidden = true; splitRows.innerHTML = ''; }
+      setPartner('');
       sync();
     });
     $('[data-addsplit]', form).addEventListener('click', function () {
@@ -207,7 +312,7 @@
     });
     splitRows.addEventListener('click', function (e) {
       var x = e.target.closest('[data-rmsplit]');
-      if (x) { x.closest('.splitrow').remove(); if (!splitRows.children.length) splitBox.hidden = true; sync(); }
+      if (x) { x.closest('.splitrow').remove(); setPartner(''); if (!splitRows.children.length) splitBox.hidden = true; sync(); }
     });
     document.addEventListener('click', function (e) {
       if (e.target.closest('[data-add]')) { e.preventDefault(); openTx(null); return; }
@@ -491,12 +596,25 @@
   }
 
   // ---------- bills ----------
+  // Adding a partner: start a new category for their half, or link the one already used for it.
+  var addPartner = $('[data-addpartner]');
+  if (addPartner) {
+    var howSync = function () {
+      var link = (addPartner.querySelector('input[name=how]:checked') || {}).value === 'link';
+      if ($('[data-howlink]', addPartner)) $('[data-howlink]', addPartner).hidden = !link;
+      $('[data-hownew]', addPartner).hidden = link;
+    };
+    addPartner.addEventListener('change', howSync);
+    howSync();
+  }
+
   var billForm = $('[data-billform]');
   if (billForm) {
     var billSync = function () {
       var k = billForm.querySelector('input[name=kind]:checked').value;
       $('[data-to]', billForm).hidden = k !== 'transfer';
       $('[data-payee]', billForm).hidden = k === 'transfer';
+      var sh = $('[data-share]', billForm); if (sh) sh.hidden = k === 'transfer';
     };
     billForm.addEventListener('change', billSync);
     billSync();

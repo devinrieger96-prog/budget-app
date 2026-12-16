@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -24,15 +25,19 @@ import avatars
 import backup
 import engine
 import importers
+import invest
 import money
+import ocr
+import plans
 import plexauth
+import receipts
 import worker
 from db import DATA_DIR, connect, init_db, now_iso
 
 APP_NAME = os.environ.get("APP_NAME", "DevinServer")
 TRUST_PROXY = int(os.environ.get("TRUST_PROXY", "0") or 0)
 ALLOW_FRIENDS = os.environ.get("ALLOW_FRIENDS", "true").lower() in ("1", "true", "yes")
-LIMITS = {"login": (20, 15), "import": (40, 15)}  # (max tries, minutes)
+LIMITS = {"login": (20, 15), "import": (40, 15), "receipt": (30, 15), "prices": (6, 10)}  # (max tries, minutes)
 # App colour (same eight as the music app).
 THEMES = {"orange": "#f26b2a", "red": "#e63946", "pink": "#e8448f", "purple": "#7c5cf0",
           "blue": "#2f7cf6", "teal": "#14b8a6", "green": "#22c55e", "yellow": "#eab308"}
@@ -311,6 +316,13 @@ def accounts_list(include_closed=True):
                             (bid(),)).fetchall()
         g.accounts = [dict(r, balance=bals.get(r["id"], {}).get("balance", 0),
                            cleared=bals.get(r["id"], {}).get("cleared", 0)) for r in rows]
+        # An investment account is worth its cash plus its shares at today's prices.
+        inv = [a for a in g.accounts if a["kind"] == "investment"]
+        held = invest.holdings(db(), bid(), cur(), [a["id"] for a in inv]) if inv else {}
+        for a in inv:
+            h = held.get(a["id"])
+            a["cash"], a["holdings"] = a["balance"], (h["value"] if h else 0)
+            a["balance"] += a["holdings"]
     return g.accounts if include_closed else [a for a in g.accounts if not a["closed"]]
 
 
@@ -964,7 +976,7 @@ def account_save():
                      (name, kind, (f.get("note") or "")[:300], aid))
         conn.execute("UPDATE payees SET name = ? WHERE transfer_account_id = ?", ("Transfer: %s" % name, aid))
         if f.get("action") == "close":
-            bal = engine.balances(conn, bid()).get(aid, {}).get("balance", 0)
+            bal = next((x["balance"] for x in accounts_list() if x["id"] == aid), 0)
             if bal:
                 flash("Bring %s to zero first (move the money to another account), then close it." % name)
             else:
@@ -1027,6 +1039,213 @@ def account_reconcile(aid):
         flash("%s is reconciled at %s." % (a["name"], fmt(bank)))
     conn.commit()
     return redirect(url_for("account", aid=aid))
+
+
+# ---------- investments ----------
+
+def _num(text):
+    """A share count or a price as typed: "1,234.5678" -> 1234.5678. None if it isn't a number."""
+    s = str(text or "").strip().replace(",", "").replace("$", "").replace(" ", "")
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v if v == v and abs(v) < 1e12 else None
+
+
+def _perf_chart(account_ids, key):
+    pts = invest.performance(db(), bid(), cur(), account_ids, key)
+    rows = [{"label": fmt_short(p["date"]), "value": p["value"], "cost": p["cost"], "f": fmt(p["value"]),
+             "fc": fmt(p["cost"]), "fg": fmt(p["value"] - p["cost"], True)} for p in pts]
+    change = (pts[-1]["value"] - pts[0]["value"]) - (pts[-1]["cost"] - pts[0]["cost"]) if len(pts) > 1 else 0
+    return {"symbol": money.symbol(cur()), "perf": rows}, change
+
+
+def _trades_view(account_ids):
+    rows = []
+    syms = {r["symbol"]: r for r in db().execute("SELECT symbol, name, currency FROM securities")}
+    for t in reversed(invest.load_trades(db(), bid(), account_ids)):
+        sec = syms.get(t["symbol"])
+        t["name"] = sec["name"] if sec else ""
+        t["currency"] = (sec["currency"] if sec else "") or cur()
+        t["total"] = int(round((abs(t["shares"]) * t["price"] + (t["fees"] if t["shares"] > 0 else -t["fees"])) * t["rate"] * 100))
+        rows.append(t)
+    return rows
+
+
+def _investment_page(a):
+    key = request.args.get("range") if request.args.get("range") in dict(invest.RANGES) else "1y"
+    held = invest.holdings(db(), bid(), cur(), [a["id"]]).get(a["id"]) or {"rows": [], "value": 0, "cost": 0, "day": 0, "realized": 0}
+    chart, change = _perf_chart([a["id"]], key)
+    return {"held": held, "chart": json.dumps(chart), "has_chart": len(chart["perf"]) > 1, "range": key,
+            "ranges": invest.RANGES, "change": change, "trades": _trades_view([a["id"]]),
+            "accounts": [a], "edit": request.args.get("trade", type=int)}
+
+
+@app.route("/investments")
+@login_required
+def investments():
+    key = request.args.get("range") if request.args.get("range") in dict(invest.RANGES) else "1y"
+    accts = [a for a in accounts_list() if a["kind"] == "investment" and not a["closed"]]
+    ids = [a["id"] for a in accts]
+    held = invest.holdings(db(), bid(), cur(), ids) if ids else {}
+    total = {"value": sum(h["value"] for h in held.values()), "cost": sum(h["cost"] for h in held.values()),
+             "day": sum(h["day"] for h in held.values())}
+    chart, change = _perf_chart(ids, key) if ids else ({"perf": []}, 0)
+    return render_template("investments.html", page="investments", inv_accts=accts, held=held, total=total,
+                           chart=json.dumps(chart), has_chart=len(chart["perf"]) > 1, range=key, ranges=invest.RANGES,
+                           change=change, cash=sum(a["cash"] for a in accts), trades=_trades_view(ids)[:50],
+                           today=dt.date.today())
+
+
+@app.route("/investments/trade", methods=["POST"])
+@login_required
+def trade_save():
+    f, conn, b = request.form, db(), bid()
+    tid = f.get("id", type=int)
+    old = None
+    if tid:
+        old = conn.execute("SELECT * FROM trades WHERE id = ? AND budget_id = ?", (tid, b)).fetchone()
+        if not old:
+            abort(404)
+    aid = f.get("account_id", type=int) or (old["account_id"] if old else None)
+    a = _account_or_404(aid)
+    back = back_to(url_for("account", aid=aid))
+    if f.get("action") == "delete" and old:
+        if old["tx_id"]:
+            engine.delete_tx(conn, b, old["tx_id"])
+        conn.execute("DELETE FROM trades WHERE id = ?", (tid,))
+        conn.commit()
+        flash("Deleted the %s trade." % old["symbol"])
+        return redirect(back)
+    if a["kind"] != "investment":
+        flash("Shares can only go in an investment account.")
+        return redirect(back)
+    symbol = invest.clean_symbol(f.get("symbol"))
+    shares, price, fees = _num(f.get("shares")), _num(f.get("price")), _num(f.get("fees")) or 0.0
+    day = money.parse_date(f.get("date"), dt.date.today())
+    if day > dt.date.today():
+        day = dt.date.today()
+    if not symbol or not shares or shares <= 0 or price is None or price < 0 or fees < 0:
+        flash("Fill in the symbol, how many shares and the price per share.")
+        return redirect(back)
+    sell = f.get("side") == "sell"
+    invest.ensure(conn, symbol, day.isoformat(), cur())
+    if sell:   # can't sell more than is held that day
+        P = invest.Prices(conn, b, {symbol}, cur())
+        others = [t for t in invest.load_trades(conn, b, [aid]) if t["id"] != tid]
+        have = invest.positions(others, P, day.isoformat()).get((aid, symbol), {}).get("shares", 0) / \
+            P.split_factor(symbol, day.isoformat())
+        if shares > have + 1e-6:
+            flash("%s only had %s shares of %s on %s." % (a["name"], ("%.4f" % have).rstrip("0").rstrip("."),
+                                                        symbol, fmt_short(day.isoformat())))
+            return redirect(back)
+    sec = conn.execute("SELECT currency FROM securities WHERE symbol = ?", (symbol,)).fetchone()
+    rate = invest.rate_for(conn, sec["currency"] if sec else "", cur(), day.isoformat())
+    signed = -shares if sell else shares
+    notes = (f.get("notes") or "").strip()[:200]
+    if old:
+        conn.execute("UPDATE trades SET account_id = ?, symbol = ?, date = ?, shares = ?, price = ?, fees = ?, rate = ?, "
+                     "notes = ? WHERE id = ?", (aid, symbol, day.isoformat(), signed, price, fees, rate, notes, tid))
+        if old["tx_id"]:
+            engine.delete_tx(conn, b, old["tx_id"])
+            conn.execute("UPDATE trades SET tx_id = NULL WHERE id = ?", (tid,))
+    else:
+        tid = conn.execute("INSERT INTO trades (budget_id, account_id, symbol, date, shares, price, fees, rate, notes, "
+                           "created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                           (b, aid, symbol, day.isoformat(), signed, price, fees, rate, notes, current_user()["id"],
+                            now_iso())).lastrowid
+    if f.get("use_cash") == "1":
+        total = shares * price + (-fees if sell else fees)
+        cents = int(round(total * rate * 100))
+        t = {"shares": signed, "price": price}
+        sym_cur = sec["currency"] if sec and sec["currency"] else cur()
+        note = invest.describe(t, money.symbol(sym_cur) if sym_cur == cur() else sym_cur + " ")
+        if notes:
+            note += " · " + notes
+        tx = engine.add_tx(conn, b, current_user()["id"], aid, day.isoformat(), cents if sell else -cents,
+                           engine.payee_id(conn, b, symbol), None, note, cleared=1, learn=False)
+        conn.execute("UPDATE trades SET tx_id = ? WHERE id = ?", (tx, tid))
+    conn.commit()
+    s = conn.execute("SELECT error, name FROM securities WHERE symbol = ?", (symbol,)).fetchone()
+    if s is None or s["error"]:
+        flash("Saved. %s wasn't found on Yahoo Finance, so it's valued at what you paid. Check the symbol "
+              "(Canadian ones end in .TO, like XEQT.TO), or type its price in on the holding." % symbol)
+    else:
+        flash("%s %s %s." % ("Sold" if sell else "Bought", ("%f" % shares).rstrip("0").rstrip("."), s["name"] or symbol))
+    return redirect(back)
+
+
+@app.route("/investments/price", methods=["POST"])
+@login_required
+def manual_price():
+    """Type in a price for something the market doesn't know (or put it back on market prices)."""
+    f, conn = request.form, db()
+    symbol = invest.clean_symbol(f.get("symbol"))
+    back = back_to(url_for("investments"))
+    if not conn.execute("SELECT 1 FROM trades WHERE budget_id = ? AND symbol = ?", (bid(), symbol)).fetchone():
+        abort(404)
+    if f.get("action") == "market":
+        conn.execute("DELETE FROM manual_prices WHERE budget_id = ? AND symbol = ?", (bid(), symbol))
+        conn.commit()
+        flash("%s follows market prices again." % symbol)
+        return redirect(back)
+    price = _num(f.get("price"))
+    if price is None or price < 0:
+        flash("Type the price of one share.")
+        return redirect(back)
+    day = money.parse_date(f.get("date"), dt.date.today())
+    conn.execute("INSERT OR REPLACE INTO manual_prices (budget_id, symbol, date, price) VALUES (?,?,?,?)",
+                 (bid(), symbol, day.isoformat(), price))
+    conn.commit()
+    flash("%s is now %s a share." % (symbol, "{:,.2f}".format(price)))
+    return redirect(back)
+
+
+@app.route("/investments/refresh", methods=["POST"])
+@login_required
+def prices_refresh():
+    conn = db()
+    if limited("prices", str(current_user()["id"])):
+        flash("Prices were just checked. Try again in a few minutes.")
+        return redirect(back_to(url_for("investments")))
+    want = invest.needed(conn)
+    mine = {r[0] for r in conn.execute("SELECT DISTINCT symbol FROM trades WHERE budget_id = ?", (bid(),))}
+    failed = []
+    for sym, start in want.items():
+        if sym in mine or sym.endswith("=X"):
+            try:
+                invest.refresh(conn, sym, start)
+            except Exception:
+                failed.append(sym)
+            conn.commit()
+    flash("Couldn't reach Yahoo Finance just now. Prices will update on their own." if failed else "Prices are up to date.")
+    return redirect(back_to(url_for("investments")))
+
+
+@app.route("/api/invest/search")
+@login_required
+def api_invest_search():
+    try:
+        return jsonify(results=invest.search(request.args.get("q", "")[:60]))
+    except Exception:
+        return jsonify(results=[])
+
+
+@app.route("/api/invest/quote")
+@login_required
+def api_invest_quote():
+    symbol = invest.clean_symbol(request.args.get("symbol"))
+    day = money.parse_date(request.args.get("date"), dt.date.today())
+    if not symbol:
+        return jsonify(found=False)
+    try:
+        q = invest.quote_on(db(), symbol, min(day, dt.date.today()).isoformat())
+    except Exception:
+        return jsonify(found=False, error="Couldn't reach Yahoo Finance.")
+    if not q:
+        return jsonify(found=False)
+    return jsonify(found=True, **q)
 
 
 # ---------- transactions ----------
@@ -1134,13 +1353,14 @@ def account(aid):
     where, args, words = _filters()
     limit = min(request.args.get("limit", PAGE_SIZE, type=int), 5000)
     rows, more = _tx_query("t.account_id = ? AND " + where, [aid] + args, limit)
-    if not words:   # running balance down the list
-        run = a["balance"]
+    if not words:   # running balance down the list (an investment account's cash, without its shares)
+        run = a.get("cash", a["balance"])
         for r in rows:
             r["running"] = run
             run -= r["amount"]
+    inv = _investment_page(a) if a["kind"] == "investment" else None
     return render_template("transactions.html", page="account", rows=rows, more=more, limit=limit, account=a,
-                           filters=words, payees=payee_names(), payee_cats=payee_categories())
+                           filters=words, payees=payee_names(), payee_cats=payee_categories(), inv=inv)
 
 
 def _splits_from_form(f, sign):
@@ -1221,6 +1441,39 @@ def tx_save():
     return redirect(back)
 
 
+RECEIPT_MAX = 16 * 1024 * 1024
+
+
+@app.route("/api/receipt", methods=["POST"])
+@login_required
+def api_receipt():
+    """A photo of a receipt read into the Add a transaction sheet: payee, date, total and (from the payee's
+    usual category or a rule) a category. The photo is read on this server and isn't kept."""
+    if limited("receipt", "u%d" % current_user()["id"]):
+        return jsonify(error="That's a lot of receipts at once. Wait a few minutes and try again."), 429
+    f = request.files.get("photo")
+    if not f:
+        return jsonify(error="Take or choose a photo of the receipt first."), 400
+    data = f.read(RECEIPT_MAX + 1)
+    if len(data) > RECEIPT_MAX:
+        return jsonify(error="That photo is too big. Photos can be up to 16 MB."), 400
+    try:
+        lines = [ln.text for ln in ocr.read_lines(data, columns=False)]
+    except ocr.OcrFailed as e:
+        return jsonify(error=str(e).replace("the page flat", "the receipt flat")), 400
+    got = receipts.read(lines, payee_names(), dt.date.today())
+    tx = {"payee": got["payee"], "imported_payee": got["raw_payee"], "notes": "",
+          "amount": -(got["total"] or 0), "account_id": request.form.get("account_id", type=int),
+          "category_id": None}
+    if got["payee"] or got["raw_payee"]:
+        engine.apply_rules(db(), bid(), tx)
+    cat = tx["category_id"] or payee_categories().get((tx["payee"] or "").lower())
+    return jsonify(payee=tx["payee"] or "", date=got["date"].isoformat() if got["date"] else "",
+                   amount=money.to_input(got["total"]) if got["total"] else "",
+                   category_id=cat if cat and _own_category(cat, True) else None,
+                   lines=lines[:200])
+
+
 @app.route("/api/accounts/order", methods=["POST"])
 @login_required
 def api_accounts_order():
@@ -1279,6 +1532,12 @@ def tx_bulk():
         for t in ids:
             engine.delete_tx(conn, b, t)
         flash("Deleted %d transactions." % len(ids))
+    elif act == "share":
+        p = _partner(request.args.get("partner_id", type=int))
+        if p:
+            n = sum(1 for t in ids if plans.share_tx(conn, b, t, p))
+            flash("Split %d transaction%s with %s (%d%% each)." % (n, "" if n == 1 else "s", p["name"], p["share"])
+                  if n else "Nothing to split: transfers, splits and ones already shared are left as they are.")
     conn.commit()
     return redirect(back)
 
@@ -1491,9 +1750,10 @@ def _apply_rule_to_existing(conn, rid):
 @login_required
 def bills():
     rows = db().execute(
-        "SELECT s.*, a.name AS account_name, p.name AS payee_name, p.transfer_account_id, c.name AS category_name "
-        "FROM schedules s JOIN accounts a ON a.id = s.account_id LEFT JOIN payees p ON p.id = s.payee_id "
-        "LEFT JOIN categories c ON c.id = s.category_id WHERE s.budget_id = ? ORDER BY s.next_date, s.name",
+        "SELECT s.*, a.name AS account_name, p.name AS payee_name, p.transfer_account_id, c.name AS category_name, "
+        "pp.name AS share_name, pp.share AS share_pct FROM schedules s JOIN accounts a ON a.id = s.account_id "
+        "LEFT JOIN payees p ON p.id = s.payee_id LEFT JOIN categories c ON c.id = s.category_id "
+        "LEFT JOIN people pp ON pp.id = s.share_id WHERE s.budget_id = ? ORDER BY s.next_date, s.name",
         (bid(),)).fetchall()
     today = dt.date.today()
     month_out = sum(r["amount"] for r in rows if r["amount"] < 0 and r["frequency"] == "monthly")
@@ -1541,13 +1801,18 @@ def bill_save():
         if f.get("kind") == "transfer" and to in accts and to != aid:
             pid = engine.transfer_payee(conn, b, to)
             amt = -abs(amt)
-        vals = (name, aid, pid, cat, amt, freq, nd.isoformat(), 1 if f.get("auto") else 0, (f.get("notes") or "")[:300])
+        share = f.get("share_id", type=int)
+        share = share if share and _partner(share) and f.get("kind") != "transfer" else None
+        vals = (name, aid, pid, cat, amt, freq, nd.isoformat(), 1 if f.get("auto") else 0, (f.get("notes") or "")[:300],
+                share)
         if s:
             conn.execute("UPDATE schedules SET name = ?, account_id = ?, payee_id = ?, category_id = ?, amount = ?, "
-                         "frequency = ?, next_date = ?, auto = ?, notes = ?, alerted = NULL WHERE id = ?", vals + (sid,))
+                         "frequency = ?, next_date = ?, auto = ?, notes = ?, share_id = ?, alerted = NULL WHERE id = ?",
+                         vals + (sid,))
         else:
             conn.execute("INSERT INTO schedules (name, account_id, payee_id, category_id, amount, frequency, next_date, "
-                         "auto, notes, budget_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)", vals + (b, now_iso()))
+                         "auto, notes, share_id, budget_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                         vals + (b, now_iso()))
         flash("Saved %s." % name)
     conn.commit()
     return redirect(back_to(url_for("bills")))
@@ -1597,7 +1862,7 @@ def payee_save():
 
 # ---------- reports ----------
 
-RANGES = [("this", "This month"), ("last", "Last month"), ("3", "Last 3 months"), ("ytd", "This year"),
+RANGES = [("this", "This month"), ("last", "Last month"), ("3", "Last 3 months"), ("6", "Last 6 months"), ("ytd", "This year"),
           ("12", "Last 12 months"), ("lastyear", "Last year")]
 
 
@@ -1607,6 +1872,8 @@ def _range(key):
         return money.month_add(m, -1), money.month_add(m, -1)
     if key == "3":
         return money.month_add(m, -2), m
+    if key == "6":
+        return money.month_add(m, -5), m
     if key == "ytd":
         return m[:4] + "-01", m
     if key == "12":
@@ -1628,19 +1895,21 @@ def reports():
     spend_rows = conn.execute(
         "SELECT c.id, c.name, g.name AS grp, SUM(t.amount) AS s FROM transactions t JOIN accounts a ON a.id = t.account_id "
         "JOIN categories c ON c.id = t.category_id JOIN groups g ON g.id = c.group_id WHERE t.budget_id = ? "
-        "AND a.on_budget = 1 AND t.is_parent = 0 AND g.is_income = 0 AND t.date BETWEEN ? AND ? GROUP BY c.id "
+        "AND a.on_budget = 1 AND t.is_parent = 0 AND g.is_income = 0 AND t.date BETWEEN ? AND ? "
+        "AND c.id NOT IN (SELECT category_id FROM people WHERE budget_id = t.budget_id) GROUP BY c.id "
         "ORDER BY s", (b, lo, hi)).fetchall()
     spending = [{"id": r["id"], "name": r["name"], "group": r["grp"], "amount": -r["s"]} for r in spend_rows if r["s"] < 0]
     total_spent = sum(s["amount"] for s in spending)
     # Income and spending by month, last 12 months (or the range if longer)
-    m_end = money.this_month() if key in ("this", "last", "3", "ytd", "12") else end
+    m_end = money.this_month() if key in ("this", "last", "3", "6", "ytd", "12") else end
     m_start = min(start, money.month_add(m_end, -11))
     flow = {m: {"income": 0, "spent": 0} for m in money.month_range(m_start, m_end)}
     for r in conn.execute(
             "SELECT substr(t.date, 1, 7) AS m, g.is_income, SUM(t.amount) AS s FROM transactions t "
             "JOIN accounts a ON a.id = t.account_id JOIN categories c ON c.id = t.category_id JOIN groups g "
             "ON g.id = c.group_id WHERE t.budget_id = ? AND a.on_budget = 1 AND t.is_parent = 0 AND t.date BETWEEN ? AND ? "
-            "AND c.name != 'Starting balances' COLLATE NOCASE GROUP BY 1, 2", (b, m_start + "-01", money.month_end(m_end).isoformat())):
+            "AND c.name != 'Starting balances' COLLATE NOCASE AND c.id NOT IN (SELECT category_id FROM people WHERE "
+            "budget_id = t.budget_id) GROUP BY 1, 2", (b, m_start + "-01", money.month_end(m_end).isoformat())):
         if r["m"] in flow:
             flow[r["m"]]["income" if r["is_income"] else "spent"] += r["s"] if r["is_income"] else -r["s"]
     flow_list = [{"month": m, "label": money.month_name(m, short=True, year=False), "income": v["income"],
@@ -1653,12 +1922,31 @@ def reports():
         "SELECT substr(date, 1, 7) AS m, SUM(amount) AS s FROM transactions WHERE budget_id = ? AND parent_id IS NULL "
         "AND date >= ? GROUP BY 1", (b, m_start + "-01"))}
     run = base
-    for m in money.month_range(m_start, m_end):
+    months = money.month_range(m_start, m_end)
+    today_s = dt.date.today().isoformat()
+    ends = {m: min(money.month_end(m).isoformat(), today_s) for m in months}
+    shares = invest.values_on(conn, b, cur(), sorted(set(ends.values())))   # investments at market
+    for m in months:
         run += by_month.get(m, 0)
-        nw.append({"month": m, "label": money.month_name(m, short=True, year=False), "value": run})
+        nw.append({"month": m, "label": money.month_name(m, short=True, year=False),
+                   "value": run + sum(shares.get(ends[m], {}).values())})
     income_total = sum(f_["income"] for f_ in flow_list if start <= f_["month"] <= end)
     spent_total = sum(f_["spent"] for f_ in flow_list if start <= f_["month"] <= end)
-    chart = {"currency": cur(), "symbol": money.symbol(cur()),
+    # Where the money came from and went (the Sankey): income categories -> income -> groups -> categories
+    inc_rows = conn.execute(
+        "SELECT c.id, c.name, SUM(t.amount) AS s FROM transactions t JOIN accounts a ON a.id = t.account_id "
+        "JOIN categories c ON c.id = t.category_id JOIN groups g ON g.id = c.group_id WHERE t.budget_id = ? "
+        "AND a.on_budget = 1 AND t.is_parent = 0 AND g.is_income = 1 AND c.name != 'Starting balances' COLLATE NOCASE "
+        "AND t.date BETWEEN ? AND ? GROUP BY c.id ORDER BY s DESC", (b, lo, hi)).fetchall()
+    month = start if start == end else ""
+    sankey = {"income": [{"label": r["name"], "value": r["s"], "f": fmt(r["s"]),
+                          "href": url_for("transactions", category=r["id"], month=month)}
+                         for r in inc_rows if r["s"] > 0],
+              "spending": [{"label": s["name"], "group": s["group"], "value": s["amount"], "f": fmt(s["amount"]),
+                            "href": url_for("transactions", category=s["id"], month=month)} for s in spending]}
+    sankey_in = sum(x["value"] for x in sankey["income"])
+    sankey.update(fin=fmt(sankey_in), fout=fmt(total_spent), fdiff=fmt(abs(sankey_in - total_spent)))
+    chart = {"currency": cur(), "symbol": money.symbol(cur()), "sankey": sankey,
              "spending": [{"label": s["name"], "value": s["amount"], "f": fmt(s["amount"]),
                            "href": url_for("transactions", category=s["id"], month=start if start == end else "")}
                           for s in spending],
@@ -1666,7 +1954,239 @@ def reports():
              "networth": [dict(x, f=fmt(x["value"])) for x in nw]}
     return render_template("reports.html", page="reports", ranges=RANGES, key=key, start=start, end=end,
                            spending=spending, total_spent=total_spent, flow=flow_list, networth=nw,
-                           income_total=income_total, spent_total=spent_total, chart=json.dumps(chart))
+                           income_total=income_total, spent_total=spent_total, sankey=sankey, chart=json.dumps(chart).replace("<", "\\u003c"))
+
+
+# ---------- splitting costs with a partner ----------
+
+def partners():
+    """The people this budget shares costs with (for the transaction sheet and the sidebar)."""
+    if "partners" not in g:
+        g.partners = plans.people(db(), bid())
+    return g.partners
+
+
+def partner_categories():
+    return {p["category_id"]: p["name"] for p in partners()}
+
+
+def _partner(pid):
+    return next((p for p in partners() if p["id"] == pid), None)
+
+
+def partner_json():
+    return {str(p["id"]): {"name": p["name"], "share": p["share"], "category_id": p["category_id"]} for p in partners()}
+
+
+app.jinja_env.globals.update(partners=partners, partner_categories=partner_categories, partner_json=partner_json)
+
+
+@app.route("/partner")
+@login_required
+def partner_page():
+    ps = partners()
+    p = _partner(request.args.get("id", type=int)) or (ps[0] if ps else None)
+    ledger = plans.person_ledger(db(), p) if p else []
+    # Categories someone may already use for this (the "Neil's half" way), to link instead of starting fresh.
+    linked = {x["category_id"] for x in ps}
+    candidates = [c for gr, cs in category_tree() if not gr["is_income"] for c in cs if c["id"] not in linked]
+    guess = next((c["id"] for c in candidates if re.search(r"half|share|owes|iou|split|partner", c["name"], re.I)), None)
+    return render_template("partner.html", page="partner", person=p, ledger=ledger, candidates=candidates,
+                           guess=guess, today=dt.date.today().isoformat(), adding=request.args.get("add"))
+
+
+@app.route("/partner/save", methods=["POST"])
+@login_required
+def partner_save():
+    f, conn, b, u = request.form, db(), bid(), current_user()
+    act = f.get("action", "save")
+    p = _partner(f.get("id", type=int))
+    if act == "add":
+        name = engine.clean_name(f.get("name"), 40)
+        share = f.get("share", 50, type=int)
+        if not name:
+            flash("Type their name.")
+            return redirect(url_for("partner_page", add=1))
+        cat = f.get("category_id", type=int) if f.get("how") == "link" else None
+        if cat and (not _own_category(cat) or _is_income(cat) or cat in partner_categories()):
+            cat = None
+        since = money.parse_date(f.get("since")) if cat and f.get("since") else None
+        pid = plans.add_person(conn, b, name, share, cat, since.isoformat() if since else None)
+        conn.commit()
+        flash("Linked %s to %s. Its history is now their running balance." % (category_names().get(cat), name) if cat
+              else "Added %s. Use Split with partner when you add a transaction." % name)
+        return redirect(url_for("partner_page", id=pid))
+    if not p:
+        abort(404)
+    if act == "save":
+        name = engine.clean_name(f.get("name"), 40) or p["name"]
+        since = money.parse_date(f.get("since"))
+        conn.execute("UPDATE people SET name = ?, share = ?, since = ? WHERE id = ?",
+                     (name, max(1, min(99, f.get("share", p["share"], type=int))), since.isoformat() if since else None,
+                      p["id"]))
+        flash("Saved.")
+    elif act == "delete":
+        conn.execute("DELETE FROM people WHERE id = ?", (p["id"],))
+        flash("%s is no longer a partner. Their category and its transactions are still there." % p["name"])
+        conn.commit()
+        return redirect(url_for("partner_page"))
+    elif act == "settle":
+        amt = money.parse(f.get("amount"))
+        aid = f.get("account_id", type=int)
+        accts = {a["id"]: a for a in accounts_list(include_closed=False)}
+        if not amt or aid not in accts:
+            flash("Pick the account and type the amount.")
+            return redirect(url_for("partner_page", id=p["id"]))
+        sign = -1 if f.get("direction") == "paid_them" else 1
+        date = money.parse_date(f.get("date"), dt.date.today()).isoformat()
+        engine.add_tx(conn, b, u["id"], aid, date, sign * abs(amt), engine.payee_id(conn, b, p["name"]),
+                      p["category_id"], "Settled up", cleared=0, learn=False)
+        flash("Recorded %s %s %s." % (fmt(abs(amt)), "from" if sign > 0 else "to", p["name"]))
+    conn.commit()
+    return redirect(url_for("partner_page", id=p["id"]))
+
+
+# ---------- the next 60 days ----------
+
+@app.route("/forecast")
+@login_required
+def forecast():
+    accts = accounts_list()
+    found = request.args.get("found", "1") != "0"
+    fc = plans.forecast(db(), bid(), accts, with_found=found)
+    level = budget()["low_balance"]
+    below = next((p for p in fc["points"] if p["balance"] < level), None)
+    chart = {"symbol": money.symbol(cur()), "level": level,
+             "forecast": [{"label": fmt_short(p["date"]), "value": p["balance"], "f": fmt(p["balance"])}
+                          for p in fc["points"]]}
+    return render_template("forecast.html", page="forecast", fc=fc, level=level, below=below, found=found,
+                           chart=json.dumps(chart), days=plans.FORECAST_DAYS)
+
+
+@app.route("/forecast/save", methods=["POST"])
+@login_required
+def forecast_save():
+    f = request.form
+    level = money.parse(f.get("low_balance"), 0)
+    mine = {a["id"] for a in accounts_list()}
+    ids = [int(x) for x in f.getlist("accounts") if x.isdigit() and int(x) in mine]
+    db().execute("UPDATE budgets SET low_balance = ?, forecast_accounts = ? WHERE id = ?",
+                 (level, ",".join(map(str, ids)), bid()))
+    db().commit()
+    flash("Saved.")
+    return redirect(url_for("forecast"))
+
+
+def low_balance():
+    if "lowbal" not in g:
+        g.lowbal = plans.low_balance_warning(db(), bid(), accounts_list())
+    return g.lowbal
+
+
+app.jinja_env.globals["low_balance"] = low_balance
+
+
+# ---------- repeating charges ----------
+
+@app.route("/subscriptions")
+@login_required
+def subscriptions():
+    show = request.args.get("show")
+    subs = plans.subscriptions(db(), bid(), include_dismissed=show == "hidden")
+    if show == "hidden":
+        subs = [s for s in subs if s["dismissed"]]
+    active = [s for s in subs if not s["stopped"]]
+    return render_template("subscriptions.html", page="subscriptions", subs=subs, active=active, show=show,
+                           yearly=sum(s["yearly"] for s in active), monthly=sum(s["monthly"] for s in active),
+                           raised=[s for s in active if s["change"] and s["change"]["up"]])
+
+
+@app.route("/subscriptions/save", methods=["POST"])
+@login_required
+def subscription_save():
+    f, conn, b = request.form, db(), bid()
+    key = (f.get("key") or "")[:60]
+    if f.get("action") == "hide" and key:
+        conn.execute("INSERT OR IGNORE INTO sub_dismissed (budget_id, key) VALUES (?,?)", (b, key))
+        flash("Hidden. It won't show here or in the forecast.")
+    elif f.get("action") == "unhide" and key:
+        conn.execute("DELETE FROM sub_dismissed WHERE budget_id = ? AND key = ?", (b, key))
+        flash("It's back on the list.")
+    conn.commit()
+    return redirect(back_to(url_for("subscriptions")))
+
+
+# ---------- paying off debt ----------
+
+@app.route("/debt")
+@login_required
+def debt():
+    accts = accounts_list()
+    all_debts = plans.debts(accts)
+    off = {int(x) for x in request.args.get("skip", "").split(",") if x.isdigit()}
+    if "skip" not in request.args:   # mortgages and other tracking-only loans have their own page
+        off = {d["id"] for d in all_debts if d["kind"] == "loan" and not next(a for a in accts if a["id"] == d["id"])["on_budget"]}
+    use = [d for d in all_debts if d["id"] not in off]
+    extra = budget()["debt_extra"]
+    if request.args.get("extra") is not None:
+        extra = max(0, money.parse(request.args.get("extra"), 0))
+    plans_ = {m: plans.payoff(use, extra, m) for m in ("snowball", "avalanche", "minimums")} if use else {}
+    loans = [a for a in accts if a["kind"] == "loan" and not a["closed"] and a["balance"] < 0]
+    names = {d["id"]: d["name"] for d in all_debts}
+    chart = {"symbol": money.symbol(cur()), "series": {
+        m: [{"label": plans.month_after(dt.date.today(), i + 1), "value": v} for i, v in enumerate(p["timeline"][:360])]
+        for m, p in plans_.items() if not p["never"]}}
+    toggles = {d["id"]: ",".join(str(x) for x in sorted(off ^ {d["id"]})) for d in all_debts}
+    return render_template("debt.html", page="debt", debts=all_debts, use=use, off=off, toggles=toggles, extra=extra, plans=plans_,
+                           names=names, loans=loans, today=dt.date.today(), month_after=plans.month_after,
+                           chart=json.dumps(chart))
+
+
+@app.route("/debt/save", methods=["POST"])
+@login_required
+def debt_save():
+    f, conn, b = request.form, db(), bid()
+    mine = {a["id"] for a in accounts_list()}
+    for aid in [int(x) for x in f.getlist("id") if x.isdigit()]:
+        if aid not in mine:
+            continue
+        apr = f.get("apr_%d" % aid, "").replace("%", "").strip()
+        try:
+            apr_v = max(0, min(10000, int(round(float(apr) * 100)))) if apr else 0
+        except ValueError:
+            apr_v = 0
+        conn.execute("UPDATE accounts SET apr = ?, min_payment = ? WHERE id = ?",
+                     (apr_v, abs(money.parse(f.get("min_%d" % aid), 0)), aid))
+    if f.get("extra") is not None:
+        conn.execute("UPDATE budgets SET debt_extra = ? WHERE id = ?", (abs(money.parse(f.get("extra"), 0)), b))
+    conn.commit()
+    flash("Saved.")
+    return redirect(back_to(url_for("debt")))
+
+
+@app.route("/mortgage")
+@login_required
+def mortgage():
+    loans = sorted([a for a in accounts_list() if a["kind"] == "loan" and not a["closed"] and a["balance"] < 0],
+                   key=lambda a: ("mortgage" not in a["name"].lower(), a["on_budget"], a["position"]))
+    a = next((x for x in loans if x["id"] == request.args.get("id", type=int)), loans[0] if loans else None)
+    m = plans.mortgage(db(), a) if a else None
+    extra = max(0, money.parse(request.args.get("extra"), 0) or 0)
+    lump = max(0, money.parse(request.args.get("lump"), 0) or 0)
+    whatif = plans.amortize(m["owed"], m["apr"], m["regular"], extra, lump) if m and m["regular"] and (extra or lump) else None
+    today = dt.date.today()
+    chart = None
+    if m and m["now"] and not m["now"]["never"]:
+        series = {"now": m["now"]["balances"]}
+        if m["without"] and not m["without"]["never"]:
+            series["without"] = m["without"]["balances"]
+        if whatif and not whatif["never"]:
+            series["whatif"] = whatif["balances"]
+        n = max(len(v) for v in series.values())
+        chart = {"symbol": money.symbol(cur()), "start": m["owed"], "labels": [
+            money.month_name(plans.month_after(today, i + 1), short=True) for i in range(n)], "series": series}
+    return render_template("mortgage.html", page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
+                           whatif=whatif, today=today, month_after=plans.month_after, chart=json.dumps(chart))
 
 
 # ---------- settings and sharing ----------
@@ -1914,7 +2434,7 @@ def healthz():
 # ---------- installable app (phone and desktop) ----------
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-PRECACHE = ["style.css", "app.js", "charts.js", "install.js", "install.css", "icon-192.png"]
+PRECACHE = ["style.css", "app.js", "charts.js", "invest.js", "install.js", "install.css", "icon-192.png"]
 
 
 def _asset_version():
@@ -1980,5 +2500,9 @@ def offline():
 
 
 init_db()
+_c = connect()
+invest.init(_c)
+_c.close()
 backup.start()
 worker.start()
+invest.start()

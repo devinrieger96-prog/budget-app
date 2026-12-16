@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}Mortgage · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Mortgage{% endblock %}
+{% block head %}<script src="{{ asset('charts.js') }}" defer></script>{% endblock %}
+{% macro span(months) %}{{ months // 12 ~ ' yr' if months >= 12 }}{{ ' ' if months >= 12 and months % 12 }}{{ (months % 12) ~ ' mo' if months % 12 or months < 12 }}{% endmacro %}
+{% block content %}
+<div class="titlerow"><h1>{{ a.name if a else 'Mortgage' }}</h1>
+  <div class="btnrow">
+    {% if loans|length > 1 %}<div class="chips">{% for x in loans %}<a class="chip {{ 'on' if x.id == a.id }}" href="{{ url_for('mortgage', id=x.id) }}">{{ x.name }}</a>{% endfor %}</div>{% endif %}
+    {% if a %}<button type="button" class="btn ghost" data-open="#loansheet">{{ icon('gear') }}<span>Rate and payment</span></button>{% endif %}
+    <a class="btn ghost" href="{{ url_for('debt') }}">{{ icon('target') }}<span>Debt payoff</span></a>
+  </div>
+</div>
+{% if not a %}
+<section class="tile hero">
+  <div class="emptyart">{{ icon('bank') }}</div>
+  <h2>No mortgage yet</h2>
+  <p class="muted">Add your mortgage on <a href="{{ url_for('accounts') }}">Accounts</a> as a <b>Loan or mortgage</b> with what you owe. Then record each payment as a transfer from chequing to it (a bill can do that for you every month).</p>
+</section>
+{% else %}
+<p class="lead">Your regular payments and any extra you've put down, from the transfers into {{ a.name }}, and what they do to the day it's paid off.</p>
+{% if not m.apr or not m.regular %}
+<button type="button" class="notice" data-open="#loansheet">{{ icon('edit') }}<span class="grow">{% if not m.apr %}Add the interest rate{% if not m.regular %} and regular payment{% endif %}{% else %}Add the regular payment{% endif %} to see when it'll be paid off.</span>{{ icon('right') }}</button>
+{% endif %}
+
+<div class="stats mstats compact">
+  <div class="tile stat"><div class="statlabel">Owed</div><div class="statnum num">{{ m.owed|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Regular payment</div><div class="statnum num">{{ m.regular|money }}</div><div class="muted small">{{ 'Worked out from your payments' if m.regular_guessed and m.regular else 'A month' }}{% if m.apr %} · {{ '%.2f'|format(m.apr / 100) }}%{% endif %}</div></div>
+  <div class="tile stat"><div class="statlabel">Extra paid</div><div class="statnum num pos">{{ m.extra_paid|money }}</div><div class="muted small">Over the last 5 years</div></div>
+  {% if m.now and not m.now.never %}
+  <div class="tile stat"><div class="statlabel">Paid off</div><div class="statnum statsm">{{ money.month_name(month_after(today, m.now.months)) }}</div><div class="muted small">{{ span(m.now.months) }} · {{ m.now.interest|money }} interest to go</div></div>
+  {% endif %}
+</div>
+
+{% if m.without and m.now and not m.now.never and not m.without.never %}
+{% set saved = m.without.months - m.now.months %}
+<div class="notice info">{{ icon('check') }}<span class="grow">Your extra payments took about <b>{{ span(saved) if saved > 0 else 'less than a month' }}</b> off and save about <b>{{ (m.without.interest - m.now.interest)|money }}</b> in interest. Without them it'd be paid off in {{ money.month_name(month_after(today, m.without.months)) }}.</span></div>
+{% elif m.now and m.now.never %}
+<div class="notice">{{ icon('trend') }}<span class="grow">The regular payment doesn't cover the interest, so this never gets paid off. Check the rate and payment.</span></div>
+{% endif %}
+
+{% if m.regular and m.now and not m.now.never %}
+<section class="tile">
+  <div class="head"><h2>What if I paid more?</h2></div>
+  <form method="get" action="{{ url_for('mortgage') }}" class="whatif">
+    <input type="hidden" name="id" value="{{ a.id }}">
+    <label>Extra every month<input name="extra" inputmode="decimal" value="{{ extra|input }}" placeholder="0.00"></label>
+    <label>One payment now<input name="lump" inputmode="decimal" value="{{ lump|input }}" placeholder="0.00"></label>
+    <button class="btn">Work It Out</button>
+  </form>
+  {% if whatif %}
+  {% if whatif.never %}<p class="neg">That still doesn't cover the interest.</p>{% else %}
+  {% set cut = m.now.months - whatif.months %}
+  <div class="whatifresult">
+    <div>Paid off<b>{{ money.month_name(month_after(today, whatif.months)) }}</b></div>
+    <div>Sooner by<b class="pos">{{ span(cut) if cut > 0 else 'under a month' }}</b></div>
+    <div>Interest saved<b class="pos">{{ (m.now.interest - whatif.interest)|money }}</b></div>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+{% if chart != 'null' %}
+<section class="tile charttile">
+  <div class="head"><h2>What you'll owe</h2>
+    <ul class="legend"><li><i class="s-line"></i>Your payments</li>{% if m.without and not m.without.never %}<li><i class="s-faint"></i>Without your extra payments</li>{% endif %}{% if whatif and not whatif.never %}<li><i class="s-in"></i>With the what-if</li>{% endif %}</ul></div>
+  <div class="chart" data-chart="loan" role="img" aria-label="Mortgage balance each month until it's paid off"></div>
+</section>
+{% endif %}
+
+<section class="tile">
+  <div class="head"><h2>Payments</h2><span class="muted small">Money into {{ a.name }} each month</span></div>
+  {% if m.history %}
+  <div class="table"><table class="data">
+    <thead><tr><th>Month</th><th class="num">Paid</th><th class="num">Regular</th><th class="num">Extra</th></tr></thead>
+    <tbody>{% for h in m.history|reverse %}<tr><td>{{ money.month_name(h.month) }}</td><td class="num">{{ h.paid|money }}</td><td class="num">{{ h.regular|money }}</td><td class="num {{ 'pos' if h.extra }}">{{ h.extra|money if h.extra else '' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}
+  <p class="muted">No payments yet. Record each one as a transfer from your chequing account to {{ a.name }}, or make it a monthly bill on <a href="{{ url_for('bills') }}">Bills</a> (Transfer, to {{ a.name }}) so it's added for you.</p>
+  {% endif %}
+</section>
+
+<dialog id="loansheet" class="sheet">
+  <form method="post" action="{{ url_for('debt_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('mortgage', id=a.id) }}">
+    <input type="hidden" name="id" value="{{ a.id }}">
+    <div class="sheethead"><h2>{{ a.name }}</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="formgrid">
+      <label>Interest rate (%)<input name="apr_{{ a.id }}" inputmode="decimal" value="{{ '%.2f'|format(a.apr / 100) if a.apr else '' }}" placeholder="e.g. 4.79"></label>
+      <label>Regular payment a month<input name="min_{{ a.id }}" inputmode="decimal" value="{{ a.min_payment|input }}" placeholder="{{ m.regular|input if m.regular_guessed else '' }}"></label>
+    </div>
+    <p class="muted small">Leave the payment empty and Budget uses what you usually pay. Anything paid on top of it in a month counts as extra. If you pay every two weeks, type what that comes to in a month.</p>
+    <p class="muted small">Transfers count the whole payment off what you owe, interest included. Now and then, reconcile {{ a.name }} with the balance your lender shows so Owed stays right.</p>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div>
+  </form>
+</dialog>
+<script type="application/json" id="chartdata">{{ chart|safe }}</script>
+{% endif %}
+{% endblock %}

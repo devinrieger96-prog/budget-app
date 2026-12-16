@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, acct_icon with context %}
+{% block title %}Forecast · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Forecast{% endblock %}
+{% block head %}<script src="{{ asset('charts.js') }}" defer></script>{% endblock %}
+{% block content %}
+{% set followed = accounts_list()|selectattr('id', 'in', fc.account_ids)|list %}
+<div class="titlerow"><h1>The next {{ days }} days</h1>
+  <button type="button" class="btn ghost" data-open="#fcsheet">{{ icon('gear') }}<span>Accounts and warning</span></button></div>
+<p class="lead">What {{ followed|map(attribute='name')|join(' and ') or 'your chequing account' }} will do, from your bills and paycheques{{ ' and the repeating charges Budget found' if found }}.</p>
+
+{% if below %}
+<div class="notice">{{ icon('trend') }}<span class="grow">Your balance goes below {{ level|money }} on <b>{{ fmt_day(below.date) }}</b>{% if fc.low.balance < below.balance %}, and is lowest on {{ fmt_day(fc.low.date) }} at <b>{{ fc.low.balance|money }}</b>{% else %} ({{ below.balance|money }}){% endif %}. Move money in before then, or move a bill.</span></div>
+{% elif fc.events %}
+<div class="notice info">{{ icon('check') }}<span class="grow">You stay above {{ level|money }} for the next {{ days }} days. Lowest is {{ fc.low.balance|money }} on {{ fmt_day(fc.low.date) }}.</span></div>
+{% endif %}
+
+<div class="stats compact">
+  <div class="tile stat"><div class="statlabel">Today</div><div class="statnum num">{{ fc.start|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Lowest</div><div class="statnum num {{ 'neg' if fc.low.balance < level }}">{{ fc.low.balance|money }}</div><div class="muted small">{{ fmt_day(fc.low.date) }}</div></div>
+  <div class="tile stat"><div class="statlabel">In {{ days }} days</div><div class="statnum num {{ 'neg' if fc.end < level }}">{{ fc.end|money }}</div></div>
+</div>
+
+<section class="tile charttile">
+  <div class="head"><h2>Balance each day</h2>
+    <ul class="legend"><li><i class="s-line"></i>Balance</li><li><i class="s-level"></i>Warning at {{ level|money }}</li></ul></div>
+  <div class="chart" data-chart="forecast" role="img" aria-label="Balance each day for the next {{ days }} days"></div>
+</section>
+
+<section class="tile">
+  <div class="head"><h2>Coming up</h2>
+    <a class="chip {{ 'on' if found }}" href="{{ url_for('forecast', found=0 if found else None) }}">{{ icon('repeat') }}Include repeating charges</a></div>
+  {% if not fc.events %}
+  <p class="muted">Nothing scheduled yet. Add your paycheque, rent and other bills on <a href="{{ url_for('bills') }}">Bills</a> and they'll show here.</p>
+  {% else %}
+  <ul class="rows">
+    {% for e in fc.events %}
+    <li>
+      <span class="duepill {{ 'due' if e.overdue else 'soon' if e.kind == 'found' else '' }}">{{ 'Overdue' if e.overdue else fmt_short(e.date) }}</span>
+      <span class="rowmain">{{ e.name }}<span class="rowsub muted small">{{ 'Repeating charge Budget found' if e.kind == 'found' else 'Bill' if e.amount < 0 else 'Income' }}</span></span>
+      <span class="num {{ 'amt-in' if e.amount > 0 }}">{{ e.amount|money(true) }}</span>
+      <span class="num small fcbal {{ 'neg' if e.balance < level }}">{{ e.balance|money }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<dialog id="fcsheet" class="sheet">
+  <form method="post" action="{{ url_for('forecast_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="sheethead"><h2>Forecast settings</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <label>Warn me when the balance goes below<input name="low_balance" inputmode="decimal" value="{{ level|input or '0.00' }}"></label>
+    <p class="muted small">You'll see the warning here and on the Budget page.</p>
+    <h3>Accounts to follow</h3>
+    {% for a in accounts_list() if not a.closed %}
+    <label class="check"><input type="checkbox" name="accounts" value="{{ a.id }}" {{ 'checked' if a.id in fc.account_ids }}> {{ a.name }} <span class="muted small">{{ a.balance|money }}</span></label>
+    {% endfor %}
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div>
+  </form>
+</dialog>
+<script type="application/json" id="chartdata">{{ chart|safe }}</script>
+{% endblock %}

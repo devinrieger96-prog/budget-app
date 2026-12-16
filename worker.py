@@ -60,10 +60,13 @@ def run_once():
             m = money.this_month()
             for b in mine:
                 data = engine.compute(conn, b, m)[m]
+                owed = {r[0] for r in conn.execute("SELECT category_id FROM people WHERE budget_id = ?", (b,))}
                 for gr, cats in engine.categories(conn, b):
                     if gr["is_income"]:
                         continue
                     for c in cats:
+                        if c["id"] in owed:   # what a partner owes you, not overspending
+                            continue
                         avail = data["cats"].get(c["id"], {}).get("available", 0)
                         key = "over:%d:%s" % (c["id"], m)
                         if avail < 0 and not conn.execute("SELECT 1 FROM sent WHERE key = ?", (key,)).fetchone():

@@ -12,10 +12,18 @@
 {% endif %}
 <section class="tile morelist">
   <a href="{{ url_for('transactions') }}">{{ icon('list') }}All transactions{% if uncategorized() %}<span class="count">{{ uncategorized() }}</span>{% endif %}</a>
+  {% if accounts_list()|selectattr('kind', 'equalto', 'investment')|list %}<a href="{{ url_for('investments') }}">{{ icon('trend') }}Investments</a>{% endif %}
   <a href="{{ url_for('bills') }}">{{ icon('calendar') }}Bills and paycheques{% if due_bills() %}<span class="count">{{ due_bills() }}</span>{% endif %}</a>
   <a href="{{ url_for('rules') }}">{{ icon('wand') }}Rules</a>
   <a href="{{ url_for('categories') }}">{{ icon('tag') }}Categories and goals</a>
   <a href="{{ url_for('payees') }}">{{ icon('user') }}Payees</a>
+</section>
+<section class="tile morelist">
+  <a href="{{ url_for('forecast') }}">{{ icon('trend') }}Forecast, next 60 days{% if low_balance() %}<span class="count">!</span>{% endif %}</a>
+  <a href="{{ url_for('subscriptions') }}">{{ icon('repeat') }}Subscriptions</a>
+  <a href="{{ url_for('debt') }}">{{ icon('target') }}Debt payoff</a>
+  <a href="{{ url_for('mortgage') }}">{{ icon('bank') }}Mortgage</a>
+  <a href="{{ url_for('partner_page') }}">{{ icon('people') }}Split with partner</a>
 </section>
 <section class="tile morelist">
   <a href="{{ url_for('settings') }}">{{ icon('gear') }}Settings and sharing</a>

@@ -13,6 +13,7 @@
   <div class="tile stat"><div class="statlabel">In your budget</div><div class="statnum num">{{ on_total|money }}</div></div>
   <div class="tile stat"><div class="statlabel">Tracking only</div><div class="statnum num">{{ off_total|money }}</div></div>
 </div>
+{% if accts|selectattr('kind', 'equalto', 'investment')|rejectattr('closed')|list %}<a class="notice-plain notice" href="{{ url_for('investments') }}">{{ icon('trend') }}<span class="grow">Investments: holdings, prices and performance</span>{{ icon('right') }}</a>{% endif %}
 <a class="notice-plain notice showphone" href="{{ url_for('transactions') }}">{{ icon('list') }}<span class="grow">All transactions</span>{% if uncategorized() %}<span class="count warn">{{ uncategorized() }} to categorize</span>{% endif %}{{ icon('right') }}</a>
 {% for title, sub, items in [('In your budget', 'Money you spend from: chequing, savings, credit cards, cash.', accts|selectattr('on_budget')|rejectattr('closed')|list),
                              ('Tracking only', "Counted in your net worth but not budgeted: investments, loans, a mortgage.", accts|rejectattr('on_budget')|rejectattr('closed')|list),
