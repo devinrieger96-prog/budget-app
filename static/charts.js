@@ -12,6 +12,7 @@
   var OUT = css.getPropertyValue('--series-out').trim() || '#e76624';
   var LINE = css.getPropertyValue('--accent').trim() || '#ff8a4c';
   var COST = css.getPropertyValue('--muted').trim() || '#a3aab6';
+  var FAINT = css.getPropertyValue('--faint').trim() || '#6b7280';
   var SAVE = css.getPropertyValue('--series-save').trim() || '#3fbf73';
   var TILE = css.getPropertyValue('--tile').trim() || '#171a20';
 
@@ -172,6 +173,67 @@
     f.s.addEventListener('click', move);
     f.s.addEventListener('mouseleave', function () { t.hidden = true; [dot, dot2, cross].forEach(function (z) { z.setAttribute('visibility', 'hidden'); }); });
   }
+  // Several lines over the same steps (forecast days, months of a payoff plan), with an optional warning level.
+  function lines(box, labels, series, level) {
+    var all = [];
+    series.forEach(function (s) { all = all.concat(s.values); });
+    if (!all.length) return;
+    if (level != null) all.push(level);
+    var lo = Math.min.apply(null, all.concat([0])), hi = Math.max.apply(null, all.concat([1]));
+    var f = frame(box, lo, hi), n = labels.length;
+    var x = function (i) { return f.pad.l + (n === 1 ? (f.w - f.pad.l - f.pad.r) / 2 : i * (f.w - f.pad.l - f.pad.r - 8) / (n - 1) + 4); };
+    if (level != null && level !== 0) {
+      svg('line', {x1: f.pad.l, x2: f.w - f.pad.r, y1: f.y(level), y2: f.y(level), stroke: OUT, 'stroke-width': 1.5, 'stroke-dasharray': '5 4'}, f.s);
+    }
+    if (lo < 0) svg('line', {x1: f.pad.l, x2: f.w - f.pad.r, y1: f.y(0), y2: f.y(0), stroke: '#4a505c', 'stroke-width': 1}, f.s);
+    series.forEach(function (s, k) {
+      var d = s.values.map(function (v, i) { return (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + f.y(v).toFixed(1); }).join('');
+      if (k === 0 && s.fill) {
+        var base = f.y(Math.max(lo, 0));
+        var grad = svg('linearGradient', {id: 'lg' + k, x1: 0, x2: 0, y1: 0, y2: 1}, svg('defs', {}, f.s));
+        svg('stop', {offset: 0, 'stop-color': s.color, 'stop-opacity': .2}, grad);
+        svg('stop', {offset: 1, 'stop-color': s.color, 'stop-opacity': 0}, grad);
+        svg('path', {d: d + 'L' + x(s.values.length - 1) + ',' + base + 'L' + x(0) + ',' + base + 'Z', fill: 'url(#lg' + k + ')'}, f.s);
+      }
+      var a = {d: d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'};
+      if (s.dash) a['stroke-dasharray'] = s.dash;
+      svg('path', a, f.s);
+    });
+    var every = Math.max(1, Math.ceil(n / (f.w < 560 ? 5 : 8)));
+    labels.forEach(function (l, i) {
+      if (i % every) return;
+      var t = svg('text', {x: x(i), y: f.h - 8, 'text-anchor': i === 0 ? 'start' : 'middle', 'class': 'lbl'}, f.ax);
+      t.textContent = l;
+    });
+    var cross = svg('line', {y1: f.pad.t, y2: f.h - f.pad.b, stroke: '#3a3f4a', 'stroke-width': 1, visibility: 'hidden'}, f.s);
+    var dots = series.map(function (s) { return svg('circle', {r: 4.5, fill: s.color, stroke: '#171a20', 'stroke-width': 2, visibility: 'hidden'}, f.s); });
+    var t = tip(box);
+    var move = function (e) {
+      var rect = f.s.getBoundingClientRect(), px = (e.clientX - rect.left) / rect.width * f.w;
+      var i = Math.max(0, Math.min(n - 1, Math.round((px - x(0)) / ((x(n - 1) - x(0)) || 1) * (n - 1))));
+      cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
+      var html = '<b>' + esc(labels[i]) + '</b>', top = f.h;
+      series.forEach(function (s, k) {
+        var v = s.values[Math.min(i, s.values.length - 1)];
+        if (i >= s.values.length) v = s.end != null ? s.end : v;
+        dots[k].setAttribute('cx', x(i)); dots[k].setAttribute('cy', f.y(v)); dots[k].setAttribute('visibility', 'visible');
+        top = Math.min(top, f.y(v));
+        html += '<span>' + (s.name ? esc(s.name) + ' ' : '') + esc(fmtc(v)) + '</span>';
+      });
+      show(t, x(i) / f.w * rect.width, top / f.h * rect.height, html);
+    };
+    f.s.addEventListener('mousemove', move);
+    f.s.addEventListener('click', move);
+    f.s.addEventListener('mouseleave', function () {
+      t.hidden = true; cross.setAttribute('visibility', 'hidden');
+      dots.forEach(function (d) { d.setAttribute('visibility', 'hidden'); });
+    });
+  }
+  function fmtc(c) {
+    var s = (Math.abs(c) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return (c < 0 ? '-' : '') + (data.symbol || '$') + s;
+  }
+  function pad(arr, n) { var out = arr.slice(); while (out.length < n) out.push(0); return out; }
 
   // Sankey: income categories -> one income node -> spending groups (+ saved) -> categories (wide screens only).
   // Band widths are to scale. Each spending group gets its own warm hue, and its categories share it; flows blend
@@ -337,9 +399,36 @@
 
   function draw() {
     document.querySelectorAll('[data-chart]').forEach(function (box) {
-      var k = box.dataset.chart;
-      if (k === 'flow') flow(box); else if (k === 'sankey') sankey(box); else if (k === 'perf') perf(box); else networth(box);
+      var c = box.dataset.chart;
+      if (c === 'flow') flow(box);
+      else if (c === 'perf') perf(box);
+      else if (c === 'sankey') sankey(box);
+      else if (c === 'forecast') {
+        lines(box, data.forecast.map(function (p) { return p.label; }),
+          [{values: data.forecast.map(function (p) { return p.value; }), color: LINE, fill: true}], data.level);
+      } else if (c === 'debt') {
+        var S = data.series, n = 0;
+        Object.keys(S).forEach(function (k) { n = Math.max(n, S[k].length); });
+        var labs = (S.minimums && S.minimums.length === n ? S.minimums : S.snowball && S.snowball.length === n ? S.snowball : S.avalanche || []).map(function (p) { return monthLabel(p.label); });
+        var ser = [];
+        [['minimums', FAINT, 'Minimums', '4 4'], ['snowball', IN, 'Smallest first'], ['avalanche', OUT, 'Highest interest first']].forEach(function (s) {
+          if (S[s[0]]) ser.push({values: pad(S[s[0]].map(function (p) { return p.value; }), n), color: s[1], name: s[2], dash: s[3]});
+        });
+        lines(box, labs, ser);
+      } else if (c === 'loan') {
+        var L = data.series, m = 0;
+        Object.keys(L).forEach(function (k) { m = Math.max(m, L[k].length); });
+        var ls = [];
+        if (L.without) ls.push({values: pad([data.start].concat(L.without), m + 1), color: FAINT, name: 'Without extra', dash: '4 4'});
+        ls.push({values: pad([data.start].concat(L.now), m + 1), color: LINE, name: 'Your payments', fill: !L.whatif});
+        if (L.whatif) ls.push({values: pad([data.start].concat(L.whatif), m + 1), color: IN, name: 'What-if'});
+        lines(box, ['Now'].concat(data.labels.slice(0, m)), ls);
+      } else networth(box);
     });
+  }
+  function monthLabel(m) {
+    var names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return names[+m.slice(5, 7) - 1] + " '" + m.slice(2, 4);
   }
   draw();
   var timer;

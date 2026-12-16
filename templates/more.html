@@ -19,6 +19,13 @@
   <a href="{{ url_for('payees') }}">{{ icon('user') }}Payees</a>
 </section>
 <section class="tile morelist">
+  <a href="{{ url_for('forecast') }}">{{ icon('trend') }}Forecast, next 60 days{% if low_balance() %}<span class="count">!</span>{% endif %}</a>
+  <a href="{{ url_for('subscriptions') }}">{{ icon('repeat') }}Subscriptions</a>
+  <a href="{{ url_for('debt') }}">{{ icon('target') }}Debt payoff</a>
+  <a href="{{ url_for('mortgage') }}">{{ icon('bank') }}Mortgage</a>
+  <a href="{{ url_for('partner_page') }}">{{ icon('people') }}Split with partner</a>
+</section>
+<section class="tile morelist">
   <a href="{{ url_for('settings') }}">{{ icon('gear') }}Settings and sharing</a>
   {% if current_user().is_admin %}<a href="{{ url_for('admin') }}">{{ icon('shield') }}Manage</a>{% endif %}
   <a href="{{ support_url }}">{{ icon('help') }}Support</a>

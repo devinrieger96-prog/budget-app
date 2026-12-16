@@ -18,7 +18,7 @@
   <div class="catrow billrow">
     <span class="when"><span class="duepill {{ 'due' if due else 'soon' if s.next_date <= soon }}">{{ 'Due ' ~ fmt_day(s.next_date)|lower if due and s.next_date == today else 'Overdue' if due else fmt_day(s.next_date) }}</span></span>
     <a class="grow rowmain" href="{{ url_for('bills', edit=s.id) }}">{{ s.name }}
-      <span class="rowsub muted small">{{ freq_labels[s.frequency] }} · {{ s.account_name }}{% if s.transfer_account_id %} → transfer{% elif s.category_name %} · {{ s.category_name }}{% endif %}{% if s.auto %} · Added automatically{% endif %}</span></a>
+      <span class="rowsub muted small">{{ freq_labels[s.frequency] }} · {{ s.account_name }}{% if s.transfer_account_id %} → transfer{% elif s.category_name %} · {{ s.category_name }}{% endif %}{% if s.share_name %} · Split with {{ s.share_name }} ({{ s.share_pct }}%){% endif %}{% if s.auto %} · Added automatically{% endif %}</span></a>
     <span class="num {{ 'amt-in' if s.amount > 0 }}">{{ s.amount|money(true) }}</span>
     {% if due and not s.auto %}
     <form method="post" action="{{ url_for('bill_save') }}" class="u-g6 btnrow">
@@ -53,6 +53,7 @@
       <label data-payee>Payee<input name="payee" list="payeelist" value="{{ edit.payee_name if edit and not edit.transfer_account_id }}" placeholder="Same as the name"></label>
       <label data-to hidden>To account<select name="to_account">{{ acct_options(edit.transfer_account_id if edit else none, blank='Pick an account') }}</select></label>
       <label data-cat>Category<select name="category_id">{{ cat_options(edit.category_id if edit else none) }}</select></label>
+      {% if partners() %}<label data-share>Split with partner<select name="share_id"><option value="">Not split</option>{% for p in partners() %}<option value="{{ p.id }}" {{ 'selected' if edit and edit.share_id == p.id }}>{{ p.name }} ({{ p.share }}%)</option>{% endfor %}</select></label>{% endif %}
     </div>
     <label>Notes<input name="notes" value="{{ edit.notes if edit }}" maxlength="300" placeholder="Optional"></label>
     <label class="check"><input type="checkbox" name="auto" value="1" {{ 'checked' if edit and edit.auto }}> Add it automatically on the day</label>

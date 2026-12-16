@@ -59,6 +59,21 @@ and phones.
   notes, amount or account and actions that set the payee, category or notes.
 - **Bills.** Repeating transactions (weekly to yearly). Post them when they come out, skip one,
   or let them post themselves on the day.
+- **Split with partner.** For costs you share (rent, utilities, groceries). Add your partner once with their
+  usual share (50% by default). When adding a transaction, **Split with partner** puts their part on their tab;
+  the ordinary **Split** across categories still works as before. Bills can be split too, and transactions
+  you've already imported can be ticked and split all at once. Their tab lives in its own category (it carries
+  its negative balance from month to month, so it isn't counted as overspending), and *Settle up* records
+  their payment back. Coming from Actual or YNAB with a "Neil's half" category? Link that category when you
+  add them and its history becomes their running tab.
+- **Forecast.** Your chequing balance day by day for the next 60 days, from bills, paycheques and repeating
+  charges Budget found. Set a warning level; if the balance is heading below it, the Budget page says so.
+- **Subscriptions.** Charges that repeat weekly to yearly at a steady price, with what they cost a year,
+  price increases, and a button to make one a bill. Hide anything that isn't a subscription.
+- **Debt payoff.** Your cards and loans with their interest rates and minimums, and an extra amount a month:
+  smallest balance first vs highest interest first vs minimums only, with debt-free dates and interest.
+- **Mortgage.** For a loan account: the regular payment and the extra you've paid (from the transfers into
+  it), the payoff date, what the extra payments have saved so far, and a what-if for paying more.
 - **Reports.** A Sankey diagram of where the money went (income sources into spending groups and categories,
   plus what was saved or taken from savings), spending by category, income and spending by month, and net worth
   over time. Pick this month, last month, the last 3, 6 or 12 months, this year or last year.

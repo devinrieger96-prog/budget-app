@@ -98,6 +98,7 @@
   <select name="category_id" aria-label="Category">{{ cat_options(blank='Move to category…') }}</select>
   <button class="btn sm" name="action" value="category">Set Category</button>
   <button class="btn ghost sm" name="action" value="cleared">Mark Cleared</button>
+  {% for p in partners() %}<button class="btn ghost sm" name="action" value="share" formaction="{{ url_for('tx_bulk') }}?partner_id={{ p.id }}" title="{{ p.share }}% of each to {{ p.name }}'s tab">{{ icon('people') }}Split with {{ p.name if partners()|length > 1 else 'partner' }}</button>{% endfor %}
   <button class="link danger" name="action" value="delete" data-confirm-click="Delete the selected transactions?">Delete</button>
 </div>
 </form>

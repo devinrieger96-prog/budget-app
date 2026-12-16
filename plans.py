@@ -1,0 +1,413 @@
+"""Looking ahead and looking for patterns: what the chequing balance will do over the next 60 days, how to pay off
+debt, which charges repeat (subscriptions), and costs shared with a partner.
+
+Amounts are whole cents, negative is money out (the same as everywhere else)."""
+import datetime as dt
+import re
+import statistics
+
+import engine
+import money
+from db import now_iso
+
+FORECAST_DAYS = 60
+CASH_KINDS = ("checking", "cash")
+
+
+# ---------- costs shared with a partner ----------
+#
+# A partner has their own category ("Neil's half"). When a cost is split with them, their share of it goes to that
+# category, and when they pay you back the money coming in goes there too. So the category's running total is what
+# they owe you: this is the "Neil's half" category people make by hand in Actual or YNAB, kept for you. The category
+# carries a negative balance from month to month (it's money you're owed, not overspending), so it doesn't come off
+# To Budget.
+
+def people(conn, bid):
+    """Everyone you share costs with, each with what they owe you now (positive) or you owe them (negative)."""
+    out = []
+    for p in conn.execute("SELECT p.*, c.name AS category_name FROM people p JOIN categories c ON c.id = p.category_id "
+                          "WHERE p.budget_id = ? ORDER BY p.name COLLATE NOCASE", (bid,)).fetchall():
+        out.append(dict(p, balance=person_balance(conn, p)))
+    return out
+
+
+def person_balance(conn, p):
+    since = p["since"] or "0000-00-00"
+    s = conn.execute("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE budget_id = ? AND category_id = ? "
+                     "AND is_parent = 0 AND date >= ?", (p["budget_id"], p["category_id"], since)).fetchone()[0]
+    return -s
+
+
+def person_ledger(conn, p, limit=400):
+    """Each cost shared and each payment, newest first, with what was owed after it."""
+    since = p["since"] or "0000-00-00"
+    rows = conn.execute(
+        "SELECT t.id, t.date, t.amount, t.notes, t.parent_id, t.account_id, a.name AS account_name, "
+        "COALESCE(pp.name, t.imported_payee, par.imported_payee) AS payee, COALESCE(par.amount, t.amount) AS total, "
+        "COALESCE(par.notes, t.notes) AS tnotes FROM transactions t JOIN accounts a ON a.id = t.account_id "
+        "LEFT JOIN transactions par ON par.id = t.parent_id LEFT JOIN payees pp ON pp.id = t.payee_id "
+        "WHERE t.budget_id = ? AND t.category_id = ? AND t.is_parent = 0 AND t.date >= ? ORDER BY t.date, t.id",
+        (p["budget_id"], p["category_id"], since)).fetchall()
+    run, out = 0, []
+    for r in rows:
+        run -= r["amount"]
+        out.append(dict(r, owed=run, open_id=r["parent_id"] or r["id"],
+                        kind="paid" if r["amount"] > 0 else "shared"))
+    out.reverse()
+    return out[:limit]
+
+
+def person_categories(conn, bid):
+    """{category id: person name}"""
+    return {r["category_id"]: r["name"] for r in conn.execute("SELECT category_id, name FROM people WHERE budget_id = ?",
+                                                               (bid,))}
+
+
+def add_person(conn, bid, name, share=50, category_id=None, since=None):
+    """A new partner. With category_id, an existing category (like "Neil's half") becomes theirs, history and all."""
+    if not category_id:
+        g = conn.execute("SELECT id FROM groups WHERE budget_id = ? AND is_income = 0 AND name = 'Shared costs'",
+                         (bid,)).fetchone()
+        gid = g["id"] if g else conn.execute(
+            "INSERT INTO groups (budget_id, name, position) VALUES (?, 'Shared costs', "
+            "(SELECT COALESCE(MAX(position), 0) + 1 FROM groups WHERE budget_id = ? AND is_income = 0))",
+            (bid, bid)).lastrowid
+        category_id = conn.execute("INSERT INTO categories (budget_id, group_id, name, note) VALUES (?,?,?,?)",
+                                   (bid, gid, "%s's half" % name, "What %s owes you for shared costs." % name)).lastrowid
+    conn.execute("UPDATE categories SET carry_negative = 1, goal_type = '' WHERE id = ?", (category_id,))
+    return conn.execute("INSERT INTO people (budget_id, name, category_id, share, since, created_at) VALUES (?,?,?,?,?,?)",
+                        (bid, name, category_id, max(1, min(99, share)), since, now_iso())).lastrowid
+
+
+def their_part(total, share):
+    """A partner's part of a cost: share percent of it, rounded to the cent (the odd cent stays with you)."""
+    return int(abs(total) * share // 100) * (1 if total >= 0 else -1)
+
+
+def share_tx(conn, bid, tid, person, theirs=None):
+    """Split an existing transaction with a partner: their part goes to their category, the rest keeps its category.
+    Returns False for transfers, splits and transactions already shared."""
+    t = conn.execute("SELECT * FROM transactions WHERE id = ? AND budget_id = ?", (tid, bid)).fetchone()
+    if not t or t["parent_id"] or t["is_parent"] or t["transfer_id"] or t["category_id"] == person["category_id"]:
+        return False
+    theirs = their_part(t["amount"], person["share"]) if theirs is None else theirs
+    if not theirs or abs(theirs) >= abs(t["amount"]):
+        return False
+    conn.execute("UPDATE transactions SET is_parent = 1, category_id = NULL WHERE id = ?", (tid,))
+    for amt, cat in ((t["amount"] - theirs, t["category_id"]), (theirs, person["category_id"])):
+        conn.execute("INSERT INTO transactions (budget_id, account_id, date, amount, payee_id, category_id, notes, "
+                     "cleared, reconciled, parent_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (bid, t["account_id"], t["date"], amt, t["payee_id"], cat, "", t["cleared"], t["reconciled"],
+                      tid, t["created_by"], now_iso()))
+    return True
+
+
+# ---------- the next 60 days ----------
+
+def forecast_accounts(conn, bid, accounts):
+    """The accounts the forecast follows: the ones picked in the forecast's settings, or chequing and cash."""
+    row = conn.execute("SELECT forecast_accounts FROM budgets WHERE id = ?", (bid,)).fetchone()
+    open_ids = {a["id"] for a in accounts if not a["closed"]}
+    picked = {int(x) for x in (row["forecast_accounts"] or "").split(",") if x.isdigit()} & open_ids
+    if picked:
+        return picked
+    ids = {a["id"] for a in accounts if not a["closed"] and a["on_budget"] and a["kind"] in CASH_KINDS}
+    return ids or {a["id"] for a in accounts if not a["closed"] and a["on_budget"] and a["kind"] != "credit"}
+
+
+def _occurrences(start, freq, first, last):
+    d, out = start, []
+    while d and d <= last and len(out) < 400:
+        out.append(max(d, first))
+        d = engine.next_date(d, freq)
+    return out
+
+
+def forecast(conn, bid, accounts, today=None, days=FORECAST_DAYS, with_found=True):
+    """Day by day balance of the followed accounts over the next `days` days, from bills and paycheques (and, with
+    with_found, repeating charges Budget found that aren't bills yet).
+    Returns {"start", "points": [{date, balance}], "events": [...], "low": {date, balance}, "account_ids"}."""
+    today = today or dt.date.today()
+    last = today + dt.timedelta(days=days)
+    ids = forecast_accounts(conn, bid, accounts)
+    start = sum(a["balance"] for a in accounts if a["id"] in ids)
+    events = []
+    for s in conn.execute("SELECT s.*, p.transfer_account_id FROM schedules s LEFT JOIN payees p ON p.id = s.payee_id "
+                          "WHERE s.budget_id = ?", (bid,)).fetchall():
+        frm, to = s["account_id"], s["transfer_account_id"]
+        if to:   # a transfer: only counts if money crosses in or out of the followed accounts
+            if (frm in ids) == (to in ids):
+                continue
+            amt = s["amount"] if frm in ids else -s["amount"]
+        elif frm in ids:
+            amt = s["amount"]
+        else:
+            continue
+        nd = money.parse_date(s["next_date"])
+        for d in _occurrences(nd, s["frequency"], today, last):
+            events.append({"date": d, "name": s["name"], "amount": amt, "kind": "bill", "overdue": d == today and nd < today})
+    if with_found:
+        for sub in subscriptions(conn, bid, today=today):
+            if sub["bill"] or sub["stopped"] or sub["account_id"] not in ids:
+                continue
+            for d in _occurrences(sub["next"], sub["freq"], today + dt.timedelta(days=1), last):
+                events.append({"date": d, "name": sub["name"], "amount": sub["amount"], "kind": "found", "overdue": False})
+    events.sort(key=lambda e: (e["date"], -e["amount"]))
+    bal, points, i = start, [], 0
+    low = {"date": today, "balance": start}
+    for n in range(days + 1):
+        d = today + dt.timedelta(days=n)
+        while i < len(events) and events[i]["date"] == d:
+            bal += events[i]["amount"]
+            events[i]["balance"] = bal
+            i += 1
+        points.append({"date": d, "balance": bal})
+        if bal < low["balance"]:
+            low = {"date": d, "balance": bal}
+    return {"start": start, "points": points, "events": events, "low": low, "account_ids": ids, "end": bal}
+
+
+def low_balance_warning(conn, bid, accounts, today=None):
+    """(first date the balance goes under the warning level, that balance, level) in the next 60 days, or None."""
+    row = conn.execute("SELECT low_balance FROM budgets WHERE id = ?", (bid,)).fetchone()
+    level = row["low_balance"] if row else 0
+    if not any(1 for _ in conn.execute("SELECT 1 FROM schedules WHERE budget_id = ? LIMIT 1", (bid,))):
+        return None
+    f = forecast(conn, bid, accounts, today=today)
+    for p in f["points"]:
+        if p["balance"] < level:
+            return p["date"], p["balance"], level, f["low"]
+    return None
+
+
+# ---------- repeating charges ----------
+
+CADENCES = [  # (frequency, typical days apart, lowest, highest, per year)
+    ("weekly", 7, 6, 8, 52),
+    ("biweekly", 14, 12, 16, 26),
+    ("monthly", 30, 26, 35, 12),
+    ("quarterly", 91, 83, 98, 4),
+    ("yearly", 365, 350, 380, 1),
+]
+
+
+def _norm(text):
+    """Bank descriptions carry dates and reference numbers: keep the words."""
+    t = re.sub(r"[^a-z ]+", " ", (text or "").lower())
+    return " ".join(w for w in t.split() if len(w) > 1)[:40]
+
+
+def subscriptions(conn, bid, today=None, include_dismissed=False):
+    """Charges that come round on a schedule (streaming, phone, gym, insurance), found from the last 13 months.
+    Each: name, freq, amount (latest, negative), yearly cost, last and next dates, a price change if there was one,
+    whether it's already a bill, and whether it seems to have stopped."""
+    today = today or dt.date.today()
+    since = (today - dt.timedelta(days=400)).isoformat()
+    rows = conn.execute(
+        "SELECT t.id, t.date, t.amount, t.payee_id, t.account_id, t.imported_payee, p.name AS payee, "
+        "COALESCE(t.category_id, (SELECT k.category_id FROM transactions k WHERE k.parent_id = t.id "
+        "ORDER BY ABS(k.amount) DESC LIMIT 1)) AS category_id FROM transactions t "
+        "LEFT JOIN payees p ON p.id = t.payee_id WHERE t.budget_id = ? AND t.parent_id IS NULL AND t.amount < 0 "
+        "AND t.transfer_id IS NULL AND t.date >= ? AND t.date <= ? AND COALESCE(p.name, '') != 'Starting balance' "
+        "ORDER BY t.date", (bid, since, today.isoformat())).fetchall()
+    groups = {}
+    for r in rows:
+        key = "p:%d" % r["payee_id"] if r["payee_id"] else ("i:" + _norm(r["imported_payee"]) if _norm(r["imported_payee"]) else None)
+        if key:
+            groups.setdefault(key, []).append(r)
+    dismissed = {r["key"] for r in conn.execute("SELECT key FROM sub_dismissed WHERE budget_id = ?", (bid,))}
+    bills = {r["payee_id"] for r in conn.execute("SELECT payee_id FROM schedules WHERE budget_id = ? AND payee_id IS NOT NULL",
+                                                 (bid,))}
+    cats = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM categories WHERE budget_id = ?", (bid,))}
+    out = []
+    for key, txs in groups.items():
+        if key in dismissed and not include_dismissed:
+            continue
+        found = _cadence(txs)
+        if not found:
+            continue
+        freq, typical, per_year, used = found
+        last = used[-1]
+        amounts = [r["amount"] for r in used]
+        change = None
+        for prev in reversed(used[:-1]):
+            if prev["amount"] != last["amount"]:
+                # Only a change if it stuck: the charge before the new price had been steady.
+                change = {"from": prev["amount"], "to": last["amount"], "date": last["date"],
+                          "up": abs(last["amount"]) > abs(prev["amount"])}
+                break
+        last_date = money.parse_date(last["date"])
+        nxt = last_date
+        while nxt and nxt <= today:
+            nxt = engine.next_date(nxt, freq)
+        stopped = (today - last_date).days > typical * 1.6 + 5
+        name = last["payee"] or (last["imported_payee"] or "").strip()[:60] or "Unknown"
+        out.append({
+            "key": key, "name": name, "freq": freq, "freq_label": engine.FREQ_LABELS[freq], "amount": last["amount"],
+            "yearly": -last["amount"] * per_year, "monthly": -last["amount"] * per_year // 12, "count": len(used),
+            "first": used[0]["date"], "last": last["date"], "next": nxt, "change": change, "stopped": stopped,
+            "bill": bool(last["payee_id"] and last["payee_id"] in bills), "payee_id": last["payee_id"],
+            "account_id": last["account_id"], "category_id": last["category_id"],
+            "category": cats.get(last["category_id"], ""), "dismissed": key in dismissed,
+            "varies": len(set(amounts[-3:] if change else amounts)) > 1,
+        })
+    out.sort(key=lambda s: (s["stopped"], -s["yearly"]))
+    return out
+
+
+def _cadence(txs):
+    """(frequency, days apart, per year, the charges that follow it) when the charges come round regularly at a
+    steady-ish price, else None. Variable spending at one store (groceries) doesn't."""
+    if len(txs) < 2:
+        return None
+    for freq, typical, lo, hi, per_year in CADENCES:
+        # Walk back from the newest charge, keeping the ones a period apart (a refund or extra charge in between
+        # doesn't break the chain).
+        chain = [txs[-1]]
+        for r in reversed(txs[:-1]):
+            gap = (money.parse_date(chain[-1]["date"]) - money.parse_date(r["date"])).days
+            if lo <= gap <= hi:
+                chain.append(r)
+            elif gap > hi:
+                break
+        chain.reverse()
+        need = 2 if freq in ("quarterly", "yearly") else 3
+        if len(chain) < need:
+            continue
+        # Most of the charges in that time are part of the chain (not a store you shop at every few days).
+        first = chain[0]["date"]
+        within = [r for r in txs if r["date"] >= first]
+        if len(chain) < 0.75 * len(within):
+            continue
+        amts = [abs(r["amount"]) for r in chain]
+        med = statistics.median(amts)
+        if med <= 0 or sum(1 for a in amts if abs(a - med) <= med * 0.2) < len(amts) * 2 / 3:
+            continue
+        if freq == "yearly" and len(chain) == 2 and abs(amts[0] - amts[1]) > med * 0.25:
+            continue
+        return freq, typical, per_year, chain
+    return None
+
+
+# ---------- paying off debt ----------
+
+def debts(accounts):
+    """Credit cards and loans that have a balance owing, with their rate and minimum payment."""
+    out = []
+    for a in accounts:
+        if a["closed"] or a["kind"] not in ("credit", "loan") or a["balance"] >= 0:
+            continue
+        owed = -a["balance"]
+        guessed = not a.get("min_payment")
+        rate = (a.get("apr") or 0) / 10000 / 12
+        if a.get("min_payment"):
+            minimum = a["min_payment"]
+        elif a["kind"] == "loan":   # a guess: what pays it off in about 5 years
+            minimum = int(owed / 60) if not rate else int(owed * rate / (1 - (1 + rate) ** -60))
+        else:   # cards: about 2% of the balance plus the interest
+            minimum = max(2500, owed * 2 // 100 + int(owed * rate))
+        out.append({"id": a["id"], "name": a["name"], "kind": a["kind"], "owed": owed, "apr": a.get("apr") or 0,
+                    "min": min(minimum, owed), "min_guessed": guessed})
+    return out
+
+
+def payoff(debt_list, extra, method, start=None):
+    """Pay every minimum, put `extra` on one debt at a time and roll each paid-off debt's payment onto the next.
+    method: snowball (smallest balance first), avalanche (highest interest first) or minimums (no extra, no rolling).
+    Returns {"months", "interest", "paid_off": {id: month index}, "order": [ids], "never": bool, "timeline"}."""
+    if method == "snowball":
+        order = sorted(debt_list, key=lambda d: (d["owed"], -d["apr"]))
+    else:
+        order = sorted(debt_list, key=lambda d: (-d["apr"], d["owed"]))
+    bal = {d["id"]: d["owed"] for d in debt_list}
+    budget = sum(d["min"] for d in debt_list) + (extra if method != "minimums" else 0)
+    interest, paid_off, month, timeline = 0, {}, 0, []
+    while any(v > 0 for v in bal.values()) and month < 600:
+        month += 1
+        for d in debt_list:
+            if bal[d["id"]] > 0:
+                i = round(bal[d["id"]] * d["apr"] / 10000 / 12)
+                bal[d["id"]] += i
+                interest += i
+        left = budget if method != "minimums" else None
+        for d in debt_list:   # minimums first
+            if bal[d["id"]] > 0:
+                pay = min(d["min"], bal[d["id"]])
+                bal[d["id"]] -= pay
+                if left is not None:
+                    left -= pay
+        if left:
+            for d in order:   # then everything left, one debt at a time
+                if left <= 0:
+                    break
+                if bal[d["id"]] > 0:
+                    pay = min(left, bal[d["id"]])
+                    bal[d["id"]] -= pay
+                    left -= pay
+        for d in debt_list:
+            if bal[d["id"]] <= 0 and d["id"] not in paid_off:
+                paid_off[d["id"]] = month
+        timeline.append(sum(max(0, v) for v in bal.values()))
+    never = any(v > 0 for v in bal.values())
+    return {"months": month, "interest": interest, "paid_off": paid_off, "never": never, "timeline": timeline,
+            "order": [d["id"] for d in sorted(debt_list, key=lambda d: paid_off.get(d["id"], 10 ** 6))]}
+
+
+# ---------- a mortgage (or any loan) ----------
+
+def amortize(owed, apr, payment, extra=0, lump=0, limit=720):
+    """Pay `payment` + `extra` a month (and `lump` now) until it's paid. Returns {"months", "interest", "balances",
+    "never"}; balances are what's owed at the end of each month."""
+    bal = max(0, owed - lump)
+    interest, months, balances = 0, 0, []
+    while bal > 0 and months < limit:
+        months += 1
+        i = round(bal * apr / 10000 / 12)
+        interest += i
+        bal = bal + i - min(bal + i, payment + extra)
+        balances.append(bal)
+        if months == 3 and bal >= owed - lump:   # the payment doesn't cover the interest
+            return {"months": None, "interest": None, "balances": balances, "never": True}
+    return {"months": months if bal <= 0 else None, "interest": interest, "balances": balances, "never": bal > 0}
+
+
+def loan_payments(conn, account_id, today=None):
+    """Money paid into a loan account, month by month: [{"month", "paid"}], oldest first (the last 5 years)."""
+    today = today or dt.date.today()
+    since = money.month_add(today.strftime("%Y-%m"), -59) + "-01"
+    return [{"month": r["m"], "paid": r["s"]} for r in conn.execute(
+        "SELECT substr(date, 1, 7) AS m, SUM(amount) AS s FROM transactions WHERE account_id = ? AND parent_id IS NULL "
+        "AND amount > 0 AND date >= ? GROUP BY 1 ORDER BY 1", (account_id, since))]
+
+
+def mortgage(conn, account, today=None):
+    """Where a loan stands: the regular payment (as set, or worked out from the payments in the budget), the extra
+    paid on top of it, when it'll be paid off and what the extra has saved."""
+    today = today or dt.date.today()
+    owed = max(0, -account["balance"])
+    apr = account.get("apr") or 0
+    history = loan_payments(conn, account["id"], today)
+    recent = [h["paid"] for h in history[-7:-1] or history[-6:]]   # leave out this month, it may be half done
+    regular = account.get("min_payment") or (int(statistics.median(recent)) if recent else 0)
+    guessed = not account.get("min_payment")
+    for h in history:
+        h["regular"] = min(h["paid"], regular) if regular else h["paid"]
+        h["extra"] = h["paid"] - h["regular"]
+    extra_paid = sum(h["extra"] for h in history)
+    now = amortize(owed, apr, regular) if regular else None
+    # Without the extra payments the balance would be higher by about what was paid extra (and its interest since).
+    without = None
+    if regular and extra_paid:
+        added = 0
+        for h in history:
+            if h["extra"]:
+                months_ago = money.months_between(h["month"], today.strftime("%Y-%m"))
+                added += round(h["extra"] * (1 + apr / 10000 / 12) ** months_ago)
+        without = amortize(owed + added, apr, regular)
+    return {"id": account["id"], "name": account["name"], "owed": owed, "apr": apr, "regular": regular,
+            "regular_guessed": guessed, "history": history, "extra_paid": extra_paid, "now": now, "without": without}
+
+
+def month_after(today, months):
+    """The month `months` from now, as YYYY-MM."""
+    return money.month_add(today.strftime("%Y-%m"), months)

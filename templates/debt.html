@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, acct_icon with context %}
+{% block title %}Debt payoff · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Debt payoff{% endblock %}
+{% block head %}<script src="{{ asset('charts.js') }}" defer></script>{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>Pay off debt</h1>
+  {% if loans %}<a class="btn ghost" href="{{ url_for('mortgage') }}">{{ icon('bank') }}<span>Mortgage tracker</span></a>{% endif %}</div>
+<p class="lead">Pay the minimum on everything, put whatever extra you can on one debt at a time, and when it's gone roll its payment onto the next. The only question is which one goes first.</p>
+
+{% if not debts %}
+<section class="tile hero">
+  <div class="emptyart">{{ icon('target') }}</div>
+  <h2>No debt to plan</h2>
+  <p class="muted">Credit cards and loans with a balance owing show up here. Add them on <a href="{{ url_for('accounts') }}">Accounts</a> as a credit card or loan.</p>
+</section>
+{% else %}
+<form method="post" action="{{ url_for('debt_save') }}" class="tile">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="back" value="{{ url_for('debt', skip=request.args.get('skip')) }}">
+  <div class="head"><h2>Your debts</h2><span class="muted small">Interest rates and minimums are on your statements.</span></div>
+  <div class="table"><table class="data debttable">
+    <thead><tr><th>In plan</th><th>Account</th><th class="num">Owed</th><th class="num">Interest (APR %)</th><th class="num">Minimum a month</th></tr></thead>
+    <tbody>
+    {% for d in debts %}
+    <tr class="{{ 'off' if d.id in off }}">
+      <td><a class="chip sm {{ 'on' if d.id not in off }}" href="{{ url_for('debt', skip=toggles[d.id], extra=request.args.get('extra')) }}" aria-label="{{ 'Leave out' if d.id not in off else 'Put in' }} {{ d.name }}">{{ icon('check') if d.id not in off else icon('plus') }}</a></td>
+      <td><input type="hidden" name="id" value="{{ d.id }}">{{ d.name }}<div class="muted small">{{ kind_labels[d.kind] }}</div></td>
+      <td class="num">{{ d.owed|money }}</td>
+      <td class="num" data-label="APR %"><input class="amt" name="apr_{{ d.id }}" inputmode="decimal" value="{{ '%.2f'|format(d.apr / 100) if d.apr else '' }}" placeholder="e.g. 19.99" aria-label="Interest rate for {{ d.name }}"></td>
+      <td class="num" data-label="Minimum"><input class="amt" name="min_{{ d.id }}" inputmode="decimal" value="{{ d.min|input if not d.min_guessed else '' }}" placeholder="{{ d.min|input }}" aria-label="Minimum payment for {{ d.name }}"></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <div class="debtextra">
+    <label>Extra a month on top of the minimums<input name="extra" inputmode="decimal" value="{{ extra|input }}" placeholder="0.00"></label>
+    <button class="btn">Save and Work It Out</button>
+  </div>
+  {% if debts|selectattr('min_guessed')|list %}<p class="muted small">Empty minimums use a guess: 2% of a card's balance plus its interest, or what pays a loan off in 5 years.</p>{% endif %}
+  {% if not debts|selectattr('apr')|list %}<p class="muted small">Add the interest rates to see what each plan costs in interest.</p>{% endif %}
+</form>
+
+{% if plans %}
+{% set sb, av, mn = plans.snowball, plans.avalanche, plans.minimums %}
+<div class="plancards">
+  {% for key, title, sub in [('snowball', 'Smallest balance first', 'Snowball: quick wins keep you going.'), ('avalanche', 'Highest interest first', 'Avalanche: the least interest overall.'), ('minimums', 'Minimums only', 'For comparison: no extra, nothing rolled over.')] %}
+  {% set p = plans[key] %}
+  {% set best = key != 'minimums' and not p.never and p.interest == [sb.interest, av.interest]|min and (key == 'avalanche' or sb.interest < av.interest) %}
+  <section class="tile plancard {{ 'best' if best }} {{ 'muted' if key == 'minimums' }}">
+    <div class="head"><h2>{{ title }}</h2>{% if best %}<span class="tag good">Least interest</span>{% endif %}</div>
+    <p class="muted small u-mt6">{{ sub }}</p>
+    {% if p.never %}
+    <p class="neg">The payments don't keep up with the interest. Pay more than the minimums, or add an extra amount.</p>
+    {% else %}
+    <div class="planfree">Debt-free <b>{{ money.month_name(month_after(today, p.months)) }}</b></div>
+    <ul class="rows">
+      <li><span class="rowmain">Time</span><span class="num">{{ p.months // 12 ~ ' yr ' if p.months >= 12 }}{{ p.months % 12 }} mo</span></li>
+      <li><span class="rowmain">Interest paid</span><span class="num">{{ p.interest|money }}</span></li>
+      {% if key != 'minimums' and not mn.never %}<li><span class="rowmain">Saves vs minimums</span><span class="num pos">{{ (mn.interest - p.interest)|money }} · {{ mn.months - p.months }} mo</span></li>{% endif %}
+    </ul>
+    {% if key != 'minimums' %}
+    <ol class="payorder">
+      {% for id in p.order %}<li><span class="grow">{{ names[id] }}</span><span class="muted small">{{ money.month_name(month_after(today, p.paid_off[id]), short=True) }}</span></li>{% endfor %}
+    </ol>
+    {% endif %}
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% if not sb.never and not av.never %}
+<p class="muted">{% if sb.interest == av.interest %}Both orders cost the same here, so go smallest first for the quick wins.{% elif av.interest < sb.interest %}Highest interest first saves {{ (sb.interest - av.interest)|money }}{% if sb.months != av.months %} and {{ (sb.months - av.months)|abs }} month{{ 's' if (sb.months - av.months)|abs != 1 }}{% endif %}. Smallest first clears {{ names[sb.order[0]] }} sooner ({{ money.month_name(month_after(today, sb.paid_off[sb.order[0]]), short=True) }}), which some people find keeps them going.{% else %}Smallest first is also the cheapest here.{% endif %}</p>
+{% endif %}
+
+<section class="tile charttile">
+  <div class="head"><h2>What you'll owe</h2>
+    <ul class="legend"><li><i class="s-in"></i>Smallest first</li><li><i class="s-out"></i>Highest interest first</li>{% if not mn.never %}<li><i class="s-faint"></i>Minimums only</li>{% endif %}</ul></div>
+  <div class="chart" data-chart="debt" role="img" aria-label="Total owed each month under each plan"></div>
+</section>
+<script type="application/json" id="chartdata">{{ chart|safe }}</script>
+{% endif %}
+{% endif %}
+{% endblock %}
