@@ -2395,6 +2395,37 @@ def admin_alerts():
     return redirect(url_for("admin") + "#notifications")
 
 
+# ---------- the server dashboard's App health tile ----------
+# DASHBOARD_KEY is the key shared with the unraid-dashboard container (empty = turned off). Counts only: nobody's
+# own things are sent.
+DASHBOARD_KEY = os.environ.get("DASHBOARD_KEY", "").strip()
+
+
+def _backup_stat(path):
+    """The last database backup: amber when it failed or is over two days old."""
+    b = backup.last()
+    if not b["at"]:
+        return {"label": "Backup", "value": "None yet", "tone": "", "path": path}
+    age = time.time() - b["at"]
+    when = "%d min ago" % max(1, age // 60) if age < 3600 else "%d h ago" % (age // 3600) if age < 172800 else \
+        "%d days ago" % (age // 86400)
+    return {"label": "Backup failed" if b["error"] else "Backup", "value": when,
+            "tone": "warn" if b["error"] or age > 2 * 86400 else "", "path": path}
+
+
+@app.route("/api/dashboard/health")
+def api_dashboard_health():
+    sent = request.headers.get("Authorization", "")
+    if not (DASHBOARD_KEY and hmac.compare_digest(sent.encode(), ("Bearer " + DASHBOARD_KEY).encode())):
+        return jsonify({"error": "Wrong or missing DASHBOARD_KEY"}), 403
+    stats = [{"label": "Budgets", "value": db().execute("SELECT COUNT(*) FROM budgets").fetchone()[0], "tone": "",
+              "path": "/admin"},
+             {"label": "People", "value": db().execute("SELECT COUNT(*) FROM users").fetchone()[0], "tone": "",
+              "path": "/admin"}]
+    stats.append(_backup_stat("/admin"))
+    return jsonify({"stats": stats})
+
+
 @app.route("/healthz")
 def healthz():
     return "ok"
