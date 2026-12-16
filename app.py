@@ -2155,8 +2155,14 @@ def debt_save():
             apr_v = max(0, min(10000, int(round(float(apr) * 100)))) if apr else 0
         except ValueError:
             apr_v = 0
-        conn.execute("UPDATE accounts SET apr = ?, min_payment = ? WHERE id = ?",
-                     (apr_v, abs(money.parse(f.get("min_%d" % aid), 0)), aid))
+        pay = abs(money.parse(f.get("min_%d" % aid), 0))
+        freq = f.get("freq_%d" % aid)
+        if freq in plans.PAY_FREQS:   # the mortgage page: the amount of each payment on that schedule
+            conn.execute("UPDATE accounts SET pay_freq = ? WHERE id = ?", (freq, aid))
+        else:   # the debt page asks for a monthly amount
+            have = conn.execute("SELECT pay_freq FROM accounts WHERE id = ?", (aid,)).fetchone()["pay_freq"]
+            pay = plans.payment_for(pay, have)
+        conn.execute("UPDATE accounts SET apr = ?, min_payment = ? WHERE id = ?", (apr_v, pay, aid))
     if f.get("extra") is not None:
         conn.execute("UPDATE budgets SET debt_extra = ? WHERE id = ?", (abs(money.parse(f.get("extra"), 0)), b))
     conn.commit()
@@ -2173,7 +2179,7 @@ def mortgage():
     m = plans.mortgage(db(), a) if a else None
     extra = max(0, money.parse(request.args.get("extra"), 0) or 0)
     lump = max(0, money.parse(request.args.get("lump"), 0) or 0)
-    whatif = plans.amortize(m["owed"], m["apr"], m["regular"], extra, lump) if m and m["regular"] and (extra or lump) else None
+    whatif = plans.amortize(m["owed"], m["apr"], m["regular"], extra, lump, periods=m["periods"]) if m and m["regular"] and (extra or lump) else None
     today = dt.date.today()
     chart = None
     if m and m["now"] and not m["now"]["never"]:
@@ -2185,7 +2191,7 @@ def mortgage():
         n = max(len(v) for v in series.values())
         chart = {"symbol": money.symbol(cur()), "start": m["owed"], "labels": [
             money.month_name(plans.month_after(today, i + 1), short=True) for i in range(n)], "series": series}
-    return render_template("mortgage.html", page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
+    return render_template("mortgage.html", pay_freqs=plans.PAY_FREQS, page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
                            whatif=whatif, today=today, month_after=plans.month_after, chart=json.dumps(chart))
 
 
