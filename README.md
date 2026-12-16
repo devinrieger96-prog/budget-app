@@ -78,7 +78,11 @@ and phones.
   smallest balance first vs highest interest first vs minimums only, with debt-free dates and interest.
 - **Mortgage.** For a loan account: the regular payment and the extra you've paid (from the transfers into
   it), the payoff date, what the extra payments have saved so far, and a what-if for paying more. Payments
-  can be monthly, bi-weekly or accelerated bi-weekly, with the three compared side by side.
+  can be monthly, bi-weekly or accelerated bi-weekly, with the three compared side by side. Add the start
+  date, original amount and amortization to see how much is paid down and whether you're ahead of schedule,
+  and the renewal date with the new rate to see the payment and payoff after renewal. Payments from before
+  Budget (a run of regular payments at once, or lump sums) can be typed in as history; they're only used by
+  the tracker and don't change the balance.
 - **Reports.** A Sankey diagram of where the money went (income sources into spending groups and categories,
   plus what was saved or taken from savings), spending by category, income and spending by month, and net worth
   over time. Pick this month, last month, the last 3, 6 or 12 months, this year or last year.

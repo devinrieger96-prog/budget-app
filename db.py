@@ -192,6 +192,20 @@ def init_db():
             key TEXT NOT NULL,
             PRIMARY KEY (budget_id, key)
         );
+        -- Mortgage payments from before the budget (typed in, or a run of regular payments added at once). Only
+        -- the mortgage tracker reads them: the account's balance already includes them, so they don't change it.
+        CREATE TABLE IF NOT EXISTS loan_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            budget_id INTEGER NOT NULL REFERENCES budgets(id) ON DELETE CASCADE,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            date TEXT NOT NULL,
+            amount INTEGER NOT NULL,               -- cents paid
+            kind TEXT NOT NULL DEFAULT 'regular',  -- regular | lump
+            batch TEXT,                            -- payments added together as one run
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS loan_history_acct ON loan_history (account_id, date);
         CREATE TABLE IF NOT EXISTS attempts (
             who TEXT NOT NULL,
             kind TEXT NOT NULL,
@@ -215,6 +229,14 @@ def init_db():
     if "pay_freq" not in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
         # A mortgage's payment schedule: monthly | biweekly | accelerated (bi-weekly, half the monthly payment).
         conn.execute("ALTER TABLE accounts ADD COLUMN pay_freq TEXT NOT NULL DEFAULT 'monthly'")
+    if "loan_original" not in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
+        # A mortgage's original amount (cents) and the date it started, to show how much is paid down.
+        conn.execute("ALTER TABLE accounts ADD COLUMN loan_original INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE accounts ADD COLUMN loan_start TEXT")
+        conn.execute("ALTER TABLE accounts ADD COLUMN amort_years INTEGER NOT NULL DEFAULT 0")  # e.g. 25
+        # The end of the current term: the rate that takes over then (hundredths of a percent, 0 = same rate).
+        conn.execute("ALTER TABLE accounts ADD COLUMN renewal_date TEXT")
+        conn.execute("ALTER TABLE accounts ADD COLUMN renewal_apr INTEGER NOT NULL DEFAULT 0")
     if "share_id" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
         # A bill split with a partner: their share goes to their category when it's added.
         conn.execute("ALTER TABLE schedules ADD COLUMN share_id INTEGER REFERENCES people(id) ON DELETE SET NULL")

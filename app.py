@@ -2182,10 +2182,19 @@ def mortgage():
     loans = sorted([a for a in accounts_list() if a["kind"] == "loan" and not a["closed"] and a["balance"] < 0],
                    key=lambda a: ("mortgage" not in a["name"].lower(), a["on_budget"], a["position"]))
     a = next((x for x in loans if x["id"] == request.args.get("id", type=int)), loans[0] if loans else None)
+    if a and a["renewal_date"] and a["renewal_date"] <= dt.date.today().isoformat():
+        # The term has renewed: the new rate is the rate now.
+        new_apr = a["renewal_apr"] or a["apr"]
+        db().execute("UPDATE accounts SET apr = ?, renewal_date = NULL, renewal_apr = 0 WHERE id = ?", (new_apr, a["id"]))
+        db().commit()
+        flash("%s renewed on %s at %.2f%%. Check the payment under Rate and payment, then add the next renewal date."
+              % (a["name"], fmt_short(a["renewal_date"]), new_apr / 100))
+        a = dict(a, apr=new_apr, renewal_date=None, renewal_apr=0)
     m = plans.mortgage(db(), a) if a else None
     extra = max(0, money.parse(request.args.get("extra"), 0) or 0)
     lump = max(0, money.parse(request.args.get("lump"), 0) or 0)
-    whatif = plans.amortize(m["owed"], m["apr"], m["regular"], extra, lump, periods=m["periods"]) if m and m["regular"] and (extra or lump) else None
+    whatif = plans.amortize(m["owed"], m["apr"], m["regular"], extra, lump, periods=m["periods"],
+                            renewal=m["renewal_for"](m["freq"])) if m and m["regular"] and (extra or lump) else None
     today = dt.date.today()
     chart = None
     if m and m["now"] and not m["now"]["never"]:
@@ -2197,8 +2206,65 @@ def mortgage():
         n = max(len(v) for v in series.values())
         chart = {"symbol": money.symbol(cur()), "start": m["owed"], "labels": [
             money.month_name(plans.month_after(today, i + 1), short=True) for i in range(n)], "series": series}
-    return render_template("mortgage.html", pay_freqs=plans.PAY_FREQS, page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
+    entries = plans.loan_history_entries(db(), a["id"]) if a else []
+    return render_template("mortgage.html", entries=entries, pay_freqs=plans.PAY_FREQS, page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
                            whatif=whatif, today=today, month_after=plans.month_after, chart=json.dumps(chart))
+
+
+def _pct(text):
+    """"4.79" or "4.79%" -> 479 (hundredths of a percent), or None."""
+    t = (text or "").replace("%", "").strip()
+    try:
+        return max(0, min(10000, int(round(float(t) * 100)))) if t else None
+    except ValueError:
+        return None
+
+
+@app.route("/mortgage/save", methods=["POST"])
+@login_required
+def mortgage_save():
+    """The mortgage's details (start, original amount, amortization, renewal) and its payment history."""
+    f, conn, b = request.form, db(), bid()
+    a = next((x for x in accounts_list() if x["id"] == f.get("id", type=int) and x["kind"] == "loan"), None)
+    if not a:
+        abort(404)
+    back = url_for("mortgage", id=a["id"])
+    act = f.get("action")
+    if act == "details":
+        start = money.parse_date(f.get("loan_start"))
+        renew = money.parse_date(f.get("renewal_date"))
+        years = f.get("amort_years", 0, type=int)
+        conn.execute("UPDATE accounts SET loan_start = ?, loan_original = ?, amort_years = ?, renewal_date = ?, "
+                     "renewal_apr = ? WHERE id = ?",
+                     (start.isoformat() if start else None, abs(money.parse(f.get("loan_original"), 0)),
+                      max(0, min(50, years)), renew.isoformat() if renew else None,
+                      _pct(f.get("renewal_apr")) or 0, a["id"]))
+        flash("Saved.")
+    elif act == "history":
+        amt = abs(money.parse(f.get("amount"), 0))
+        start = money.parse_date(f.get("date"))
+        kind = "lump" if f.get("kind") == "lump" else "regular"
+        end = money.parse_date(f.get("end")) if kind == "regular" and f.get("end") else None
+        freq = f.get("freq") if f.get("freq") in plans.PAY_FREQS else None
+        if not amt or not start or start > dt.date.today() or (end and end < start):
+            flash("Type the amount and a date in the past (and an end date after the first one).")
+            return redirect(back + "#history")
+        end = min(end, dt.date.today()) if end else None
+        n = plans.add_loan_history(conn, b, a["id"], start, end, amt, freq if end else None, kind,
+                                   (f.get("note") or "").strip()[:120])
+        flash("Added %s." % ("a lump sum of %s" % fmt(amt) if kind == "lump" else
+                             "%d payments of %s" % (n, fmt(amt)) if n > 1 else "a payment of %s" % fmt(amt)))
+    elif act == "unhistory":
+        hid = f.get("hid", type=int)
+        row = conn.execute("SELECT batch FROM loan_history WHERE id = ? AND account_id = ?", (hid, a["id"])).fetchone()
+        if row:
+            if row["batch"]:
+                conn.execute("DELETE FROM loan_history WHERE batch = ? AND account_id = ?", (row["batch"], a["id"]))
+            else:
+                conn.execute("DELETE FROM loan_history WHERE id = ?", (hid,))
+            flash("Removed.")
+    conn.commit()
+    return redirect(back + ("#history" if act in ("history", "unhistory") else ""))
 
 
 # ---------- savings goals ----------
