@@ -6,12 +6,13 @@
 {% macro span(months) %}{{ months // 12 ~ ' yr' if months >= 12 }}{{ ' ' if months >= 12 and months % 12 }}{{ (months % 12) ~ ' mo' if months % 12 or months < 12 }}{% endmacro %}
 {% block content %}
 <div class="titlerow"><h1>{{ a.name if a else 'Mortgage' }}</h1>
-  <div class="btnrow">
-    {% if loans|length > 1 %}<div class="chips">{% for x in loans %}<a class="chip {{ 'on' if x.id == a.id }}" href="{{ url_for('mortgage', id=x.id) }}">{{ x.name }}</a>{% endfor %}</div>{% endif %}
-    {% if a %}<button type="button" class="btn ghost" data-open="#loansheet">{{ icon('gear') }}<span>Rate and payment</span></button>
-    <button type="button" class="btn ghost" data-open="#detailsheet">{{ icon('calendar') }}<span>Start and renewal</span></button>{% endif %}
-    <a class="btn ghost" href="{{ url_for('debt') }}">{{ icon('target') }}<span>Debt payoff</span></a>
-  </div>
+  {% if loans|length > 1 %}<div class="chips">{% for x in loans %}<a class="chip {{ 'on' if x.id == a.id }}" href="{{ url_for('mortgage', id=x.id) }}">{{ x.name }}</a>{% endfor %}</div>{% endif %}
+</div>
+<div class="btnrow mortactions">
+  {% if a %}<button type="button" class="btn ghost sm" data-open="#loansheet">{{ icon('gear') }}<span>Rate and payment</span></button>
+  <button type="button" class="btn ghost sm" data-open="#detailsheet">{{ icon('calendar') }}<span>Start and renewal</span></button>
+  <button type="button" class="btn ghost sm" data-open="#histsheet">{{ icon('plus') }}<span>Add past payments</span></button>{% endif %}
+  <a class="btn ghost sm hidephone" href="{{ url_for('debt') }}">{{ icon('target') }}<span>Debt payoff</span></a>
 </div>
 {% if not a %}
 <section class="tile hero">
@@ -26,12 +27,10 @@
 {% endif %}
 
 <div class="stats mstats compact">
-  <div class="tile stat"><div class="statlabel">Owed</div><div class="statnum num">{{ m.owed|money }}</div></div>
-  <div class="tile stat"><div class="statlabel">Regular payment</div><div class="statnum num">{{ m.regular|money }}</div><div class="muted small">{{ m.freq_label }}{{ ' · worked out from your payments' if m.regular_guessed and m.regular }}{% if m.apr %} · {{ '%.2f'|format(m.apr / 100) }}%{% endif %}</div></div>
-  <div class="tile stat"><div class="statlabel">Extra paid</div><div class="statnum num pos">{{ m.extra_paid|money }}</div><div class="muted small">{{ 'Since ' ~ money.month_name(m.since) if m.since else 'None yet' }}</div></div>
-  {% if m.now and not m.now.never %}
-  <div class="tile stat"><div class="statlabel">Paid off</div><div class="statnum statsm">{{ money.month_name(month_after(today, m.now.months)) }}</div><div class="muted small">{{ span(m.now.months) }} · {{ m.now.interest|money }} interest to go</div></div>
-  {% endif %}
+  <div class="tile stat"><div class="statlabel">Owed</div><div class="statnum num">{{ m.owed|money }}</div><div class="statsub muted small">{{ '%.2f'|format(m.apr / 100) ~ '% interest' if m.apr else 'Add the rate' }}</div></div>
+  <div class="tile stat"><div class="statlabel">Regular payment</div><div class="statnum num">{{ m.regular|money }}</div><div class="statsub muted small" {% if m.regular_guessed and m.regular %}title="Worked out from your payments"{% endif %}>{{ m.freq_label }}{{ ', estimated' if m.regular_guessed and m.regular }}</div></div>
+  <div class="tile stat"><div class="statlabel">Extra paid</div><div class="statnum num pos">{{ m.extra_paid|money }}</div><div class="statsub muted small">{{ 'Since ' ~ money.month_name(m.since, short=True) if m.since else 'None yet' }}</div></div>
+  <div class="tile stat"><div class="statlabel">Paid off</div>{% if m.now and not m.now.never %}<div class="statnum">{{ money.month_name(month_after(today, m.now.months), short=True) }}</div><div class="statsub muted small">In {{ span(m.now.months) }}</div>{% else %}<div class="statnum muted">–</div><div class="statsub muted small">{{ 'Never at this payment' if m.now else 'Add the payment' }}</div>{% endif %}</div>
 </div>
 
 {% if m.original %}
@@ -39,7 +38,7 @@
   <div class="head"><h2>Paid down</h2><span class="muted small">{% if m.start %}Started {{ money.month_name(m.start[:7]) }}{% endif %}{% if m.amort_end %} · {{ m.amort_years }}-year amortization, to {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}{% endif %}</span></div>
   {% set frac = (m.paid_down / m.original) if m.original else 0 %}
   <div class="bar big {{ 'done' if frac >= 1 }}"><i data-w="{{ (frac * 100)|round(1) }}"></i></div>
-  <p class="u-mt6"><b>{{ m.paid_down|money }}</b> of {{ m.original|money }} <span class="muted">({{ (frac * 100)|round(1) }}%)</span>{% if m.amort_end and m.now and not m.now.never %} · <span class="{{ 'pos' if month_after(today, m.now.months) < m.amort_end.strftime('%Y-%m') else 'neg' }}">{% set ahead = money.months_between(month_after(today, m.now.months), m.amort_end.strftime('%Y-%m')) %}{{ span(ahead|abs) }} {{ 'ahead of' if ahead > 0 else 'behind' }} schedule</span>{% endif %}</p>
+  <p class="u-mt6"><b>{{ m.paid_down|money }}</b> of {{ m.original|money }} <span class="muted">({{ (frac * 100)|round(1) }}%)</span>{% if m.amort_end and m.now and not m.now.never %} · <span class="{{ 'pos' if month_after(today, m.now.months) < m.amort_end.strftime('%Y-%m') else 'neg' if month_after(today, m.now.months) > m.amort_end.strftime('%Y-%m') else 'muted' }}">{% set ahead = money.months_between(month_after(today, m.now.months), m.amort_end.strftime('%Y-%m')) %}{% if ahead == 0 %}On schedule{% else %}{{ span(ahead|abs) }} {{ 'ahead of' if ahead > 0 else 'behind' }} schedule{% endif %}</span>{% endif %}</p>
 </section>
 {% endif %}
 {% if m.renewal %}
@@ -100,7 +99,7 @@
   {% if whatif.never %}<p class="neg">That still doesn't cover the interest.</p>{% else %}
   {% set cut = m.now.months - whatif.months %}
   <div class="whatifresult">
-    <div>Paid off<b>{{ money.month_name(month_after(today, whatif.months)) }}</b></div>
+    <div>Paid off<b>{{ money.month_name(month_after(today, whatif.months), short=True) }}</b></div>
     <div>Sooner by<b class="pos">{{ span(cut) if cut > 0 else 'under a month' }}</b></div>
     <div>Interest saved<b class="pos">{{ (m.now.interest - whatif.interest)|money }}</b></div>
   </div>
@@ -123,12 +122,12 @@
   {% if m.history %}
   {% set rows = m.history|reverse|list %}
   <div class="table"><table class="data">
-    <thead><tr><th>Month</th><th class="num">Paid</th><th class="num">Regular</th><th class="num">Extra</th></tr></thead>
-    <tbody>{% for h in rows[:12] %}<tr><td>{{ money.month_name(h.month) }}{% if h.entered %} <span class="tag">History</span>{% endif %}</td><td class="num">{{ h.paid|money }}</td><td class="num">{{ h.regular|money }}</td><td class="num {{ 'pos' if h.extra }}">{{ h.extra|money if h.extra else '' }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Month</th><th class="num">Paid</th><th class="num hidephone">Regular</th><th class="num">Extra</th></tr></thead>
+    <tbody>{% for h in rows[:12] %}<tr><td>{{ money.month_name(h.month, short=True) }}{% if h.entered %} <span class="tag">History</span>{% endif %}</td><td class="num">{{ h.paid|money }}</td><td class="num hidephone">{{ h.regular|money }}</td><td class="num {{ 'pos' if h.extra }}">{{ h.extra|money if h.extra else '' }}</td></tr>{% endfor %}</tbody>
   </table></div>
   {% if rows|length > 12 %}
   <details class="more"><summary>{{ icon('right') }}{{ rows|length - 12 }} earlier months</summary>
-    <div class="table"><table class="data"><tbody>{% for h in rows[12:] %}<tr><td>{{ money.month_name(h.month) }}{% if h.entered %} <span class="tag">History</span>{% endif %}</td><td class="num">{{ h.paid|money }}</td><td class="num">{{ h.regular|money }}</td><td class="num {{ 'pos' if h.extra }}">{{ h.extra|money if h.extra else '' }}</td></tr>{% endfor %}</tbody></table></div>
+    <div class="table"><table class="data"><tbody>{% for h in rows[12:] %}<tr><td>{{ money.month_name(h.month, short=True) }}{% if h.entered %} <span class="tag">History</span>{% endif %}</td><td class="num">{{ h.paid|money }}</td><td class="num hidephone">{{ h.regular|money }}</td><td class="num {{ 'pos' if h.extra }}">{{ h.extra|money if h.extra else '' }}</td></tr>{% endfor %}</tbody></table></div>
   </details>
   {% endif %}
   {% else %}

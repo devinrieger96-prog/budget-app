@@ -768,3 +768,20 @@ button.notice{border:0;width:100%;text-align:left;cursor:pointer;font:inherit;fo
 .schedcard.on{border-color:rgba(var(--accent-rgb),.5)}
 .schedhead{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .schedfree{margin-top:6px;color:var(--muted);font-size:13px}.schedfree b{display:block;font-size:19px;color:var(--text)}
+/* Mortgage page: even stat tiles, tidy actions, schedule cards with their button at the bottom */
+.mortactions{margin-top:-4px}
+.mstats .stat{display:flex;flex-direction:column}
+.mstats .statnum{white-space:nowrap;font-variant-numeric:tabular-nums}
+.mstats .statsub{margin-top:6px}
+.schedcard form{margin-top:auto;padding-top:8px}
+.schedcard .btn{width:100%;justify-content:center}
+.whatifresult b{font-variant-numeric:tabular-nums}
+.paiddown .head{align-items:baseline}
+@media (max-width:700px){
+  .mortactions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .mortactions .btn{justify-content:center;padding-left:8px;padding-right:8px}
+  .mortactions .btn:nth-child(3){grid-column:1/-1}
+  .mstats .statnum{font-size:clamp(18px,5.6vw,24px)}
+  .whatif label{min-width:0;flex-basis:100%}
+  .whatif .btn{width:100%}
+}
