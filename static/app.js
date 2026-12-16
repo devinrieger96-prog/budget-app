@@ -168,6 +168,8 @@
       f.notes.value = (data && data.notes) || '';
       f.cleared.checked = !!(data && data.cleared);
       $('[data-delete]', form).hidden = !edit;
+      $('[data-scanrow]', form).hidden = edit;
+      scanReset();
       $('[data-reconciled]', form).hidden = !(data && data.reconciled);
       var imp = $('[data-imported]', form);
       imp.hidden = !(data && data.imported);
@@ -181,6 +183,67 @@
       if (!edit) setTimeout(function () { f.amount.focus(); }, 60);
     };
     window.openTx = openTx;
+
+    // Scan a receipt: the photo is made smaller on the phone (quicker to send), read on the server, and
+    // what it found is filled in here to check before saving. The photo isn't kept.
+    var scanRow = $('[data-scanrow]', form), scanIn = $('[data-receipt]', form), scanStatus = $('[data-scanstatus]', form);
+    var scanNote = $('[data-scannote]', form), scanText = $('[data-scantext]', form);
+    function scanReset() {
+      scanRow.classList.remove('busy'); scanStatus.textContent = '';
+      scanNote.hidden = true; scanNote.textContent = '';
+      scanText.hidden = true; scanText.open = false; $('pre', scanText).textContent = '';
+    }
+    var shrink = function (file) {
+      if (!window.createImageBitmap) return Promise.resolve(file);
+      return createImageBitmap(file, {imageOrientation: 'from-image'}).then(function (bmp) {
+        var scale = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+        var c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+        return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.88); });
+      }).then(function (blob) { return blob && blob.size < file.size ? blob : file; })
+        .catch(function () { return file; });   // a kind of photo this browser can't draw: send it as it is
+    };
+    scanIn.addEventListener('change', function () {
+      var file = scanIn.files[0];
+      scanIn.value = '';
+      if (!file) return;
+      if (!navigator.onLine) { toast('Reading a receipt needs a connection. Try again when you\'re back online.'); return; }
+      scanReset();
+      scanRow.classList.add('busy');
+      scanStatus.textContent = 'Reading your receipt… this takes a few seconds.';
+      shrink(file).then(function (photo) {
+        var body = new FormData();
+        body.append('photo', photo, 'receipt.jpg');
+        body.append('account_id', f.account_id.value);
+        return fetch('/api/receipt', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-Token': CSRF}, body: body});
+      }).then(function (r) {
+        return r.json().catch(function () { return {error: r.status === 413 ? 'That photo is too big.' : 'Something went wrong. Try again.'}; })
+          .then(function (j) { if (!r.ok || j.error) throw new Error(j.error || 'Something went wrong.'); return j; });
+      }).then(function (j) {
+        scanRow.classList.remove('busy'); scanStatus.textContent = '';
+        form.querySelector('input[name=kind][value=out]').checked = true;
+        if (j.amount) f.amount.value = j.amount;
+        if (j.date) f.date.value = j.date;
+        if (j.payee) f.payee.value = j.payee;
+        var cat = j.category_id || payeeCats[(j.payee || '').toLowerCase()];
+        if (cat) f.category_id.value = cat;
+        sync();
+        var missing = [];
+        if (!j.amount) missing.push('the total');
+        if (!j.date) missing.push('the date');
+        if (!j.payee) missing.push('the store');
+        scanNote.textContent = missing.length
+          ? 'Filled in what Budget could read. Couldn\'t find ' + missing.join(' or ').replace(/ or (?=.* or )/, ', ') + ', so check that before saving.'
+          : 'Filled in from your receipt. Check the amount and date, then save.';
+        scanNote.classList.add('info'); scanNote.hidden = false;
+        if (j.lines && j.lines.length) { $('pre', scanText).textContent = j.lines.join('\n'); scanText.hidden = false; }
+        if (!j.amount) f.amount.focus();
+      }).catch(function (err) {
+        scanRow.classList.remove('busy'); scanStatus.textContent = '';
+        scanNote.textContent = err.message; scanNote.classList.remove('info'); scanNote.hidden = false;
+      });
+    });
     form.addEventListener('change', function (e) {
       if (e.target.name === 'account_id') sheet.dataset.lastAccount = f.account_id.value;
       sync();

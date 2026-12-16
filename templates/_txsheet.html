@@ -6,6 +6,12 @@
     <input type="hidden" name="id" value="">
     <input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">
     <div class="sheethead"><h2 id="txtitle">Add a transaction</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="scanrow" data-scanrow>
+      <input type="file" accept="image/*" id="receiptphoto" data-receipt hidden>
+      <label class="chip" for="receiptphoto">{{ icon('camera') }}Scan a receipt</label>
+      <span class="muted small" data-scanstatus role="status"></span>
+    </div>
+    <p class="notice info" data-scannote hidden></p>
     <p class="notice" data-reconciled hidden>{{ icon('lock') }}<span>This one's reconciled with the bank. Changing it may put the account out of step.</span></p>
     <div class="seg" role="radiogroup" aria-label="Kind">
       <label><input type="radio" name="kind" value="out" checked>Money out</label>
@@ -28,6 +34,7 @@
     <template id="splittpl"><div class="splitrow"><select name="split_category" aria-label="Category">{{ cat_options() }}</select><input name="split_amount" inputmode="decimal" placeholder="0.00" aria-label="Amount"><button type="button" class="iconbtn" data-rmsplit aria-label="Remove line">{{ icon('x') }}</button><input type="hidden" name="split_notes" value=""></div></template>
     <label>Notes<input name="notes" maxlength="500" placeholder="Optional"></label>
     <p class="muted small" data-imported hidden></p>
+    <details class="more" data-scantext hidden><summary>{{ icon('right') }}Everything Budget read from the receipt</summary><pre class="scantext"></pre></details>
     <div class="sheetbtns">
       <label class="u-mh0 check"><input type="checkbox" name="cleared" value="1"> Cleared</label>
       <button type="button" class="link" data-splitbtn>{{ icon('split', 'ic tiny') }} Split</button>
