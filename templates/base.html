@@ -30,7 +30,7 @@
 {% set nav = [('budget_month','budget','Budget','envelope', {'month': money.this_month()}), ('transactions','transactions','Transactions','list', {}),
               ('reports','reports','Reports','chart', {}), ('bills','bills','Bills','calendar', {}), ('rules','rules','Rules','wand', {})] %}
 {% set plan_nav = [('forecast','forecast','Forecast','trend'), ('subscriptions','subscriptions','Subscriptions','repeat'),
-                   ('debt','debt','Debt payoff','target'), ('partner_page','partner','Split with partner','people')] %}
+                   ('goals_page','goals','Savings goals','piggy'), ('debt','debt','Debt payoff','target'), ('partner_page','partner','Split with partner','people')] %}
 <div class="shell">
   <aside class="side">
     <a class="sidebrand" href="{{ url_for('home') }}">
@@ -105,7 +105,7 @@
     <a class="{{ 'on' if page in ('accounts', 'account', 'transactions', 'investments') }}" href="{{ url_for('accounts') }}">{{ icon('bank') }}<span>Accounts</span>{% if uncategorized() %}<span class="count">{{ uncategorized() }}</span>{% endif %}</a>
     <button type="button" class="addtab" data-add aria-label="Add a transaction"><span>{{ icon('plus') }}</span></button>
     <a class="{{ 'on' if page == 'reports' }}" href="{{ url_for('reports') }}">{{ icon('chart') }}<span>Reports</span></a>
-    <a class="{{ 'on' if page in ('more', 'bills', 'rules', 'payees', 'categories', 'settings', 'admin', 'forecast', 'subscriptions', 'debt', 'partner') }}" href="{{ url_for('more') }}">{{ icon('grid') }}<span>More</span>{% if due_bills() %}<span class="count">{{ due_bills() }}</span>{% endif %}</a>
+    <a class="{{ 'on' if page in ('more', 'bills', 'rules', 'payees', 'categories', 'settings', 'admin', 'forecast', 'subscriptions', 'goals', 'debt', 'partner') }}" href="{{ url_for('more') }}">{{ icon('grid') }}<span>More</span>{% if due_bills() %}<span class="count">{{ due_bills() }}</span>{% endif %}</a>
   </nav>
 </div>
 {% include "_txsheet.html" %}

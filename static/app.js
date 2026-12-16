@@ -650,7 +650,7 @@
     if (!goalSel) return;
     var d = goalSel.closest('form');
     $('[data-goalfields]', d).hidden = !goalSel.value;
-    $('[data-goalmonth]', d).hidden = goalSel.value !== 'by_date';
+    $('[data-goalmonth]', d).hidden = goalSel.value !== 'by_date' && goalSel.value !== 'save';
   }
   if (goalSel) goalSel.addEventListener('change', goalSync);
   if (location.hash && /^#c\d+$/.test(location.hash)) {
@@ -705,6 +705,34 @@
       'on your Home Screen, choose Remove App, then open this site in Safari and pick Share, then Add to Home Screen.';
     after.insertAdjacentElement('afterend', p);
   }
+
+  // ---------- savings goals ----------
+  (function () {
+    var f = $('[data-goalform]');
+    if (!f) return;
+    var name = f.elements.name, target = f.elements.target, by = f.elements.by_month, monthly = $('[data-monthly]', f);
+    var labels = $$('input[name=kind]', f).map(function (r) { return r.dataset.label; });
+    function amt(v) { var n = parseFloat(String(v || '').replace(/[^0-9.\-]/g, '')); return isNaN(n) ? 0 : n; }
+    function kind() {
+      var r = $('input[name=kind]:checked', f);
+      $$('.kindchip', f).forEach(function (c) { c.classList.toggle('on', c.contains(r)); });
+      $$('[data-forkind]', f).forEach(function (el) { el.hidden = !r || el.dataset.forkind !== r.value; });
+      // A name still the default follows the kind ("Savings target" stays blank: name it yourself).
+      if (r && (!name.value || labels.indexOf(name.value) >= 0)) name.value = r.value === 'savings' ? '' : r.dataset.label;
+    }
+    function hint() {
+      // With a date and no monthly amount, show what a month it takes as the monthly placeholder.
+      var t = amt(target.value) - amt(monthly.dataset.saved), m = by.value, now = monthly.dataset.month;
+      if (!m || t <= 0 || m < now) { monthly.placeholder = '0.00'; return; }
+      var n = (parseInt(m.slice(0, 4), 10) - parseInt(now.slice(0, 4), 10)) * 12 + parseInt(m.slice(5, 7), 10) - parseInt(now.slice(5, 7), 10) + 1;
+      monthly.placeholder = (Math.ceil(t / n * 100) / 100).toFixed(2) + ' needed';
+    }
+    $$('input[name=kind]', f).forEach(function (r) { r.addEventListener('change', kind); });
+    $$('[data-target]', f).forEach(function (b) { b.addEventListener('click', function () { target.value = b.dataset.target; hint(); }); });
+    [target, by].forEach(function (el) { el.addEventListener('input', hint); });
+    $$('.kindchip', f).forEach(function (c) { c.classList.toggle('on', !!$('input:checked', c)); });
+    hint();
+  })();
 
   // What this device kept belongs to one person: if someone else signs in here, forget it.
   (function () {

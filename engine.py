@@ -351,6 +351,18 @@ def goal_target(cat, month_data, m):
         return max(0, -(-need // left))   # round up so the goal is met on time
     if t == "balance":
         return max(0, g - d.get("carry", 0) - d.get("spent", 0))
+    if t == "save":
+        # A savings goal: put the set amount in each month (or what makes the date) until the target is reached.
+        left = g - d.get("carry", 0) - d.get("spent", 0)
+        if left <= 0:
+            return 0
+        if cat["goal_monthly"]:
+            return min(cat["goal_monthly"], left)
+        if cat["goal_month"]:
+            if cat["goal_month"] < m:
+                return left
+            return -(-left // (money.months_between(m, cat["goal_month"]) + 1))
+        return None
     return None
 
 
