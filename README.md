@@ -38,6 +38,10 @@ and phones.
 - **Transactions.** Add from anywhere with the *+* button. Splits across categories, transfers
   between accounts, cleared ticks, search and filters, bulk edit and delete, and CSV export.
   Payees remember their last category.
+- **Scan a receipt.** In *Add a transaction*, tap *Scan a receipt* and take (or choose) a photo. The store,
+  date and total are read off it and filled in, along with the store's usual category or whatever your
+  rules say, ready to check and save. The photo is read on the server with Tesseract (the same reader as
+  Pantry's recipe photos), never sent anywhere else, and isn't kept.
 - **Imports.** Upload a CSV, OFX/QFX or QIF file from your bank. Columns are guessed and can be
   changed, duplicates and transactions you already typed in are matched, and rules run on
   everything that comes in.
@@ -62,7 +66,9 @@ and phones.
   smallest balance first vs highest interest first vs minimums only, with debt-free dates and interest.
 - **Mortgage.** For a loan account: the regular payment and the extra you've paid (from the transfers into
   it), the payoff date, what the extra payments have saved so far, and a what-if for paying more.
-- **Reports.** Spending by category, income and spending by month, and net worth over time.
+- **Reports.** A Sankey diagram of where the money went (income sources into spending groups and categories,
+  plus what was saved or taken from savings), spending by category, income and spending by month, and net worth
+  over time. Pick this month, last month, the last 3, 6 or 12 months, this year or last year.
 - **App colour** in Settings (the same eight as the Music app).
 - **Installs like an app** on phones and computers (Chrome/Edge: *Install app*; iPhone: Share →
   *Add to Home Screen*). Phones get a bottom tab bar and bottom-sheet dialogs; computers get a

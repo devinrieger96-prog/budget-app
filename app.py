@@ -26,15 +26,17 @@ import backup
 import engine
 import importers
 import money
+import ocr
 import plans
 import plexauth
+import receipts
 import worker
 from db import DATA_DIR, connect, init_db, now_iso
 
 APP_NAME = os.environ.get("APP_NAME", "DevinServer")
 TRUST_PROXY = int(os.environ.get("TRUST_PROXY", "0") or 0)
 ALLOW_FRIENDS = os.environ.get("ALLOW_FRIENDS", "true").lower() in ("1", "true", "yes")
-LIMITS = {"login": (20, 15), "import": (40, 15)}  # (max tries, minutes)
+LIMITS = {"login": (20, 15), "import": (40, 15), "receipt": (30, 15)}  # (max tries, minutes)
 # App colour (same eight as the music app).
 THEMES = {"orange": "#f26b2a", "red": "#e63946", "pink": "#e8448f", "purple": "#7c5cf0",
           "blue": "#2f7cf6", "teal": "#14b8a6", "green": "#22c55e", "yellow": "#eab308"}
@@ -1223,6 +1225,39 @@ def tx_save():
     return redirect(back)
 
 
+RECEIPT_MAX = 16 * 1024 * 1024
+
+
+@app.route("/api/receipt", methods=["POST"])
+@login_required
+def api_receipt():
+    """A photo of a receipt read into the Add a transaction sheet: payee, date, total and (from the payee's
+    usual category or a rule) a category. The photo is read on this server and isn't kept."""
+    if limited("receipt", "u%d" % current_user()["id"]):
+        return jsonify(error="That's a lot of receipts at once. Wait a few minutes and try again."), 429
+    f = request.files.get("photo")
+    if not f:
+        return jsonify(error="Take or choose a photo of the receipt first."), 400
+    data = f.read(RECEIPT_MAX + 1)
+    if len(data) > RECEIPT_MAX:
+        return jsonify(error="That photo is too big. Photos can be up to 16 MB."), 400
+    try:
+        lines = [ln.text for ln in ocr.read_lines(data, columns=False)]
+    except ocr.OcrFailed as e:
+        return jsonify(error=str(e).replace("the page flat", "the receipt flat")), 400
+    got = receipts.read(lines, payee_names(), dt.date.today())
+    tx = {"payee": got["payee"], "imported_payee": got["raw_payee"], "notes": "",
+          "amount": -(got["total"] or 0), "account_id": request.form.get("account_id", type=int),
+          "category_id": None}
+    if got["payee"] or got["raw_payee"]:
+        engine.apply_rules(db(), bid(), tx)
+    cat = tx["category_id"] or payee_categories().get((tx["payee"] or "").lower())
+    return jsonify(payee=tx["payee"] or "", date=got["date"].isoformat() if got["date"] else "",
+                   amount=money.to_input(got["total"]) if got["total"] else "",
+                   category_id=cat if cat and _own_category(cat, True) else None,
+                   lines=lines[:200])
+
+
 @app.route("/api/accounts/order", methods=["POST"])
 @login_required
 def api_accounts_order():
@@ -1611,7 +1646,7 @@ def payee_save():
 
 # ---------- reports ----------
 
-RANGES = [("this", "This month"), ("last", "Last month"), ("3", "Last 3 months"), ("ytd", "This year"),
+RANGES = [("this", "This month"), ("last", "Last month"), ("3", "Last 3 months"), ("6", "Last 6 months"), ("ytd", "This year"),
           ("12", "Last 12 months"), ("lastyear", "Last year")]
 
 
@@ -1621,6 +1656,8 @@ def _range(key):
         return money.month_add(m, -1), money.month_add(m, -1)
     if key == "3":
         return money.month_add(m, -2), m
+    if key == "6":
+        return money.month_add(m, -5), m
     if key == "ytd":
         return m[:4] + "-01", m
     if key == "12":
@@ -1648,7 +1685,7 @@ def reports():
     spending = [{"id": r["id"], "name": r["name"], "group": r["grp"], "amount": -r["s"]} for r in spend_rows if r["s"] < 0]
     total_spent = sum(s["amount"] for s in spending)
     # Income and spending by month, last 12 months (or the range if longer)
-    m_end = money.this_month() if key in ("this", "last", "3", "ytd", "12") else end
+    m_end = money.this_month() if key in ("this", "last", "3", "6", "ytd", "12") else end
     m_start = min(start, money.month_add(m_end, -11))
     flow = {m: {"income": 0, "spent": 0} for m in money.month_range(m_start, m_end)}
     for r in conn.execute(
@@ -1674,7 +1711,21 @@ def reports():
         nw.append({"month": m, "label": money.month_name(m, short=True, year=False), "value": run})
     income_total = sum(f_["income"] for f_ in flow_list if start <= f_["month"] <= end)
     spent_total = sum(f_["spent"] for f_ in flow_list if start <= f_["month"] <= end)
-    chart = {"currency": cur(), "symbol": money.symbol(cur()),
+    # Where the money came from and went (the Sankey): income categories -> income -> groups -> categories
+    inc_rows = conn.execute(
+        "SELECT c.id, c.name, SUM(t.amount) AS s FROM transactions t JOIN accounts a ON a.id = t.account_id "
+        "JOIN categories c ON c.id = t.category_id JOIN groups g ON g.id = c.group_id WHERE t.budget_id = ? "
+        "AND a.on_budget = 1 AND t.is_parent = 0 AND g.is_income = 1 AND c.name != 'Starting balances' COLLATE NOCASE "
+        "AND t.date BETWEEN ? AND ? GROUP BY c.id ORDER BY s DESC", (b, lo, hi)).fetchall()
+    month = start if start == end else ""
+    sankey = {"income": [{"label": r["name"], "value": r["s"], "f": fmt(r["s"]),
+                          "href": url_for("transactions", category=r["id"], month=month)}
+                         for r in inc_rows if r["s"] > 0],
+              "spending": [{"label": s["name"], "group": s["group"], "value": s["amount"], "f": fmt(s["amount"]),
+                            "href": url_for("transactions", category=s["id"], month=month)} for s in spending]}
+    sankey_in = sum(x["value"] for x in sankey["income"])
+    sankey.update(fin=fmt(sankey_in), fout=fmt(total_spent), fdiff=fmt(abs(sankey_in - total_spent)))
+    chart = {"currency": cur(), "symbol": money.symbol(cur()), "sankey": sankey,
              "spending": [{"label": s["name"], "value": s["amount"], "f": fmt(s["amount"]),
                            "href": url_for("transactions", category=s["id"], month=start if start == end else "")}
                           for s in spending],
@@ -1682,7 +1733,7 @@ def reports():
              "networth": [dict(x, f=fmt(x["value"])) for x in nw]}
     return render_template("reports.html", page="reports", ranges=RANGES, key=key, start=start, end=end,
                            spending=spending, total_spent=total_spent, flow=flow_list, networth=nw,
-                           income_total=income_total, spent_total=spent_total, chart=json.dumps(chart))
+                           income_total=income_total, spent_total=spent_total, sankey=sankey, chart=json.dumps(chart).replace("<", "\\u003c"))
 
 
 # ---------- splitting costs with a partner ----------
