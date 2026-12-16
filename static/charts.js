@@ -126,62 +126,74 @@
   }
 
   // Sankey: income categories -> one income node -> spending groups (+ saved) -> categories (wide screens only).
-  // Band widths are to scale; labels sit outside the first and last columns and are nudged apart so they never overlap.
+  // Band widths are to scale. Each spending group gets its own warm hue, and its categories share it; flows blend
+  // from their source's colour to their target's. Labels sit beside their nodes and are nudged apart so none overlap.
+  // group base hues (degrees): oranges, golds, pinks and violets, clear of income blue and saved green
+  var HUES = [22, 42, 340, 265, 8, 54, 300, 180];
+  function hsl(h, sat, l) { return 'hsl(' + ((h % 360) + 360) % 360 + ',' + sat + '%,' + l + '%)'; }
   function sankey(box) {
     var d = data.sankey, W = Math.max(300, box.clientWidth), wide = W >= 640;
+    var MID = '#c9ced8';
     var inTotal = d.income.reduce(function (a, r) { return a + r.value; }, 0);
     var outTotal = d.spending.reduce(function (a, r) { return a + r.value; }, 0);
     var V = Math.max(inTotal, outTotal, 1);
     var cols = [[], [], [], []], links = [];
     function node(c, o) { o.col = c; o.out = []; o.inn = []; cols[c].push(o); return o; }
-    function link(a, b, v, color, href) { if (v <= 0) return; var l = {a: a, b: b, v: v, color: color, href: href}; a.out.push(l); b.inn.push(l); links.push(l); }
-    var mid = node(1, {label: inTotal >= outTotal ? 'Income' : 'Spending', value: V, f: inTotal >= outTotal ? d.fin : d.fout, color: 'var(--text)'});
-    d.income.forEach(function (r) { link(node(0, {label: r.label, value: r.value, f: r.f, href: r.href, color: IN}), mid, r.value, IN, r.href); });
-    if (outTotal > inTotal) link(node(0, {label: 'From savings', value: outTotal - inTotal, f: d.fdiff, color: SAVE}), mid, outTotal - inTotal, SAVE);
+    function link(a, b, v, href) { if (v <= 0) return; var l = {a: a, b: b, v: v, href: href}; a.out.push(l); b.inn.push(l); links.push(l); }
+    var mid = node(1, {label: inTotal >= outTotal ? 'Income' : 'Spending', value: V, color: MID});
+    d.income.forEach(function (r) { link(node(0, {label: r.label, value: r.value, f: r.f, href: r.href, color: IN}), mid, r.value, r.href); });
+    if (outTotal > inTotal) link(node(0, {label: 'From savings', value: outTotal - inTotal, f: d.fdiff, color: SAVE}), mid, outTotal - inTotal);
     var groups = {}, order = [];
     d.spending.forEach(function (r) {
       if (!groups[r.group]) { groups[r.group] = {label: r.group, value: 0, items: []}; order.push(groups[r.group]); }
       groups[r.group].value += r.value; groups[r.group].items.push(r);
     });
     order.sort(function (a, b) { return b.value - a.value; });
-    order.forEach(function (g) {
-      var gn = node(2, {label: g.label, value: g.value, f: money(g.value), color: OUT});
-      link(mid, gn, g.value, OUT);
+    order.forEach(function (g, gi) {
+      var base = HUES[gi % HUES.length], hue = hsl(base, 78, 60);
+      var gn = node(2, {label: g.label, value: g.value, color: hue});
+      link(mid, gn, g.value);
       if (!wide) return;
       var items = g.items.slice().sort(function (a, b) { return b.value - a.value; });
       var small = items.filter(function (r) { return r.value < V * 0.015; });
       if (small.length > 1) items = items.filter(function (r) { return small.indexOf(r) < 0; });
       else small = [];
-      items.forEach(function (r) { link(gn, node(3, {label: r.label, value: r.value, f: r.f, href: r.href, color: OUT}), r.value, OUT, r.href); });
+      // every category its own colour: shades fanned out around the group's hue, lighter and darker in turn
+      var n = items.length + (small.length ? 1 : 0), step = Math.min(16, 64 / Math.max(1, n - 1));
+      var shade = function (i) { return hsl(base + (i - (n - 1) / 2) * step, 72 + (i % 2) * 10, 54 + (i % 3) * 7); };
+      items.forEach(function (r, i) { link(gn, node(3, {label: r.label, value: r.value, f: r.f, href: r.href, color: shade(i)}), r.value, r.href); });
       if (small.length) {
         var sv = small.reduce(function (a, r) { return a + r.value; }, 0);
-        link(gn, node(3, {label: 'Other ' + g.label.toLowerCase(), value: sv, f: money(sv), color: OUT,
-          tipx: small.map(function (r) { return r.label; }).join(', ')}), sv, OUT);
+        link(gn, node(3, {label: 'Other ' + g.label.toLowerCase(), value: sv, color: hsl(base, 20, 55),
+          tipx: small.map(function (r) { return r.label; }).join(', ')}), sv);
       }
     });
-    if (inTotal > outTotal) link(mid, node(2, {label: 'Saved', value: inTotal - outTotal, f: d.fdiff, color: SAVE}), inTotal - outTotal, SAVE);
+    if (inTotal > outTotal) link(mid, node(2, {label: 'Saved', value: inTotal - outTotal, f: d.fdiff, color: SAVE}), inTotal - outTotal);
     cols = cols.filter(function (c) { return c.length; });
     var last = cols.length - 1;
+    cols.forEach(function (c) { c.forEach(function (n) { if (!n.f) n.f = money(n.value, 2); }); });
 
     // sizes: room for every label (two lines each) in the busiest column
     var most = Math.max.apply(null, cols.map(function (c) { return c.length; }));
-    var LH = 36, gap = 8, nw = 10, pt = 40, pb = 6;
-    var H = Math.max(wide ? 340 : 280, most * LH + pt + pb);
+    var LH = 36, gap = 10, nw = 6, pt = 44, pb = 6;
+    var H = Math.max(wide ? 360 : 300, most * LH + pt + pb);
     var ctx = document.createElement('canvas').getContext('2d');
     var maxLbl = Math.min(170, W * (wide ? 0.17 : 0.3));
-    function fit(t, font) {
-      ctx.font = font;
+    var F1 = '500 12.5px Inter, sans-serif', F2 = '12px Inter, sans-serif';
+    function fit(t) {
+      ctx.font = F1;
       if (ctx.measureText(t).width <= maxLbl) return t;
       while (t.length > 1 && ctx.measureText(t + '…').width > maxLbl) t = t.slice(0, -1);
       return t.trim() + '…';
     }
+    function pct(v) { var p = v / V * 100; return p >= 10 ? Math.round(p) + '%' : p >= 1 ? p.toFixed(1).replace('.0', '') + '%' : '<1%'; }
     function lw(n) {
-      n.l1 = fit(n.label, '500 12.5px Inter, sans-serif'); n.l2 = n.f;
-      ctx.font = '500 12.5px Inter, sans-serif'; var a = ctx.measureText(n.l1).width;
-      ctx.font = '12px Inter, sans-serif'; return Math.max(a, ctx.measureText(n.l2).width);
+      n.l1 = fit(n.label); n.l2 = money(n.value, 0); n.l3 = pct(n.value);
+      ctx.font = F1; var a = ctx.measureText(n.l1).width;
+      ctx.font = F2; return Math.max(a, ctx.measureText(n.l2 + '  ' + n.l3).width + 4);
     }
     var widths = cols.map(function (c) { return Math.max.apply(null, c.map(lw)); });
-    var L = Math.ceil(widths[0]) + 10, R = Math.ceil(widths[last]) + 10;
+    var L = Math.ceil(widths[0]) + 12, R = Math.ceil(widths[last]) + 12;
     var k = (H - pt - pb - gap * (most - 1)) / V;
     cols.forEach(function (c, ci) {
       var x = L + ci * (W - L - R - nw) / last;
@@ -189,47 +201,54 @@
       var sum = c.reduce(function (a, n) { return a + n.value * k; }, 0);
       var g = c.length > 1 ? Math.max(gap, Math.min(LH, (H - pt - pb - sum) / (c.length - 1))) : 0;
       var y = pt + (H - pt - pb - sum - g * (c.length - 1)) / 2;
-      c.forEach(function (n) { n.x = x; n.y = y; n.h = Math.max(1, n.value * k); y += n.value * k + g; n.oy = n.y; n.iy = n.y; });
+      c.forEach(function (n) { n.x = x; n.y = y; n.h = Math.max(1.5, n.value * k); y += n.value * k + g; n.oy = n.y; n.iy = n.y; });
     });
     var s = svg('svg', {viewBox: '0 0 ' + W + ' ' + H, width: W, height: H});
     box.innerHTML = ''; box.appendChild(s);
+    var defs = svg('defs', {}, s);
     var gl = svg('g', {'class': 'links'}, s), gn = svg('g', {'class': 'nodes'}, s), gt = svg('g', {'class': 'labels'}, s);
     var t = tip(box);
-    function pct(v) { var p = v / V * 100; return p >= 10 ? Math.round(p) + '%' : p >= 1 ? p.toFixed(1).replace('.0', '') + '%' : '&lt;1%'; }
     function at(e, html) {
       var r = box.getBoundingClientRect();
       show(t, e.clientX - r.left, e.clientY - r.top, html);
     }
-    function hover(el, html, href, hl) {
-      el.addEventListener('mousemove', function (e) { at(e, html); hl(true); });
-      el.addEventListener('mouseleave', function () { t.hidden = true; hl(false); });
+    // hovering anything brings its flows forward and lets the rest fall back
+    function focus(list) {
+      box.classList.toggle('focus', !!list);
+      links.forEach(function (l) { l.el.classList.toggle('on', !!list && list.indexOf(l) >= 0); });
+    }
+    function hover(el, html, href, mine) {
+      el.addEventListener('mousemove', function (e) { at(e, html); focus(mine); });
+      el.addEventListener('mouseleave', function () { t.hidden = true; focus(null); });
       el.addEventListener('click', function (e) {
         if (href && (e.pointerType === 'mouse' || !t.hidden && t.dataset.k === html)) { location.href = href; return; }
-        at(e, html); t.dataset.k = html; hl(true);
+        at(e, html); t.dataset.k = html; focus(mine);
       });
-      if (href) el.setAttribute('class', (el.getAttribute('class') || '') + ' go');
+      if (href) el.classList.add('go');
     }
-    links.forEach(function (l) {
+    var tipAmt = function (f, v) { return '<span>' + esc(f) + ' <em>' + pct(v).replace('<', '&lt;') + '</em></span>'; };
+    links.forEach(function (l, i) {
       var w = l.v * k, x0 = l.a.x + nw, x1 = l.b.x, y0 = l.a.oy, y1 = l.b.iy, xm = (x0 + x1) / 2;
       l.a.oy += w; l.b.iy += w;
+      var gid = 'skg' + i, gr = svg('linearGradient', {id: gid, gradientUnits: 'userSpaceOnUse', x1: x0, x2: x1, y1: 0, y2: 0}, defs);
+      svg('stop', {offset: 0, 'stop-color': l.a.color}, gr);
+      svg('stop', {offset: 1, 'stop-color': l.b.color}, gr);
       l.el = svg('path', {d: 'M' + x0 + ',' + y0 + 'C' + xm + ',' + y0 + ' ' + xm + ',' + y1 + ' ' + x1 + ',' + y1 +
         'V' + (y1 + w) + 'C' + xm + ',' + (y1 + w) + ' ' + xm + ',' + (y0 + w) + ' ' + x0 + ',' + (y0 + w) + 'Z',
-        fill: l.color, 'class': 'lk'}, gl);
-      hover(l.el, '<b>' + esc(l.a.label) + ' → ' + esc(l.b.label) + '</b><span>' + esc(l.b.col === 1 ? l.a.f : l.b.f) +
-        ' · ' + pct(l.v) + '</span>', l.href, function (on) { l.el.classList.toggle('on', on); });
+        fill: 'url(#' + gid + ')', 'class': 'lk'}, gl);
+      var to = l.b.col === 1 ? l.a : l.b;
+      hover(l.el, '<b>' + esc(l.a.label) + ' → ' + esc(l.b.label) + '</b>' + tipAmt(to.f, l.v), l.href, [l]);
     });
     cols.forEach(function (c, ci) {
       c.forEach(function (n) {
-        var r = svg('rect', {x: n.x, y: n.y, width: nw, height: n.h, rx: 2, fill: n.color}, gn);
-        var mine = n.inn.concat(n.out);
-        hover(r, '<b>' + esc(n.label) + '</b><span>' + esc(n.f) + ' · ' + pct(n.value) + '</span>' +
-          (n.tipx ? '<span class="tipx">' + esc(n.tipx) + '</span>' : ''), n.href,
-          function (on) { mine.forEach(function (l) { l.el.classList.toggle('on', on); }); });
+        var r = svg('rect', {x: n.x, y: n.y, width: nw, height: n.h, rx: Math.min(3, n.h / 2), fill: n.color}, gn);
+        hover(r, '<b>' + esc(n.label) + '</b>' + tipAmt(n.f, n.value) +
+          (n.tipx ? '<span class="tipx">' + esc(n.tipx) + '</span>' : ''), n.href, n.inn.concat(n.out));
       });
       if (ci === 1) {   // the one middle node: its label goes above it
-        var cx = c[0].x + nw / 2, a1 = svg('text', {x: cx, y: 13, 'text-anchor': 'middle', 'class': 'nm'}, gt);
+        var cx = c[0].x + nw / 2, a1 = svg('text', {x: cx, y: 14, 'text-anchor': 'middle', 'class': 'nm'}, gt);
         a1.textContent = c[0].l1;
-        svg('text', {x: cx, y: 28, 'text-anchor': 'middle', 'class': 'amt'}, gt).textContent = c[0].l2;
+        svg('text', {x: cx, y: 30, 'text-anchor': 'middle', 'class': 'amt big'}, gt).textContent = c[0].l2;
         return;
       }
       // labels: left of the first column, right of every other one; pushed apart to LH, kept inside the chart
@@ -238,21 +257,34 @@
       var over = want[want.length - 1] + LH - H;
       if (over > 0) for (i = want.length - 1; i >= 0; i--) { want[i] -= over; if (i && want[i - 1] + LH <= want[i]) break; over = want[i - 1] + LH - want[i]; }
       c.forEach(function (n, i) {
-        var y = Math.max(0, want[i]) + 13, left = ci === 0;
-        var x = left ? n.x - 8 : n.x + nw + 8;
-        var tx = svg('text', {x: x, y: y, 'text-anchor': left ? 'end' : 'start', 'class': 'nm' + (ci && ci < last ? ' halo' : '')}, gt);
+        var y = Math.max(0, want[i]) + 13, left = ci === 0, halo = ci > 0 && ci < last ? ' halo' : '';
+        var x = left ? n.x - 10 : n.x + nw + 10, anchor = left ? 'end' : 'start';
+        var tx = svg('text', {x: x, y: y, 'text-anchor': anchor, 'class': 'nm'}, gt);
         tx.textContent = n.l1;
-        var tv = svg('text', {x: x, y: y + 15, 'text-anchor': left ? 'end' : 'start', 'class': 'amt' + (ci && ci < last ? ' halo' : '')}, gt);
+        var tv = svg('text', {x: x, y: y + 15, 'text-anchor': anchor, 'class': 'amt'}, gt);
         tv.textContent = n.l2;
-        if (n.href) {
-          [tx, tv].forEach(function (el) { el.setAttribute('class', el.getAttribute('class') + ' go'); el.addEventListener('click', function () { location.href = n.href; }); });
+        svg('tspan', {'class': 'pc', dx: 6}, tv).textContent = n.l3;
+        var lbl = [tx, tv];
+        if (halo) {   // labels over the flows get a soft plate so they read cleanly
+          var b1 = tx.getBBox(), b2 = tv.getBBox(), px = 7, py = 3;
+          ctx.font = F1; var w1 = ctx.measureText(n.l1).width;
+          ctx.font = F2; var w2 = ctx.measureText(n.l2 + n.l3).width + 10;   // the webfont may not be in yet: measure both ways
+          var x0 = x - px, y0 = b1.y - py;
+          gt.insertBefore(svg('rect', {x: x0, y: y0, width: Math.max(b1.width, b2.width, w1, w2) + 2 * px,
+            height: b2.y + b2.height + py - y0, rx: 7, 'class': 'plate'}), tx);
         }
+        lbl.forEach(function (el) {
+          hover(el, '<b>' + esc(n.label) + '</b>' + tipAmt(n.f, n.value), n.href, n.inn.concat(n.out));
+        });
       });
     });
+    if (!box.classList.contains('ready')) requestAnimationFrame(function () { box.classList.add('ready'); });
   }
-  function money(c) {   // a whole-currency amount for totals the server didn't format (group sums)
-    try { return new Intl.NumberFormat(undefined, {style: 'currency', currency: data.currency || 'USD', currencyDisplay: 'narrowSymbol'}).format(c / 100); }
-    catch (e) { return (data.symbol || '$') + (c / 100).toFixed(2); }
+  function money(c, dp) {   // amounts the server didn't format: whole currency for labels, cents for tips
+    try {
+      return new Intl.NumberFormat(undefined, {style: 'currency', currency: data.currency || 'USD', currencyDisplay: 'narrowSymbol',
+        minimumFractionDigits: dp, maximumFractionDigits: dp}).format(c / 100);
+    } catch (e) { return (data.symbol || '$') + (c / 100).toFixed(dp); }
   }
 
   function draw() {

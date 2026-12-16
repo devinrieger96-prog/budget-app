@@ -574,14 +574,21 @@ input.amtbig{font:600 22px "Space Grotesk",Inter,sans-serif;text-align:right}
 .s-in{background:var(--series-in)}
 .s-out{background:var(--series-out)}
 .s-save{background:var(--series-save)}
-.sankey .lk{opacity:.28;transition:opacity .15s}
-.sankey .lk.on{opacity:.6}
-.sankey text{font:12px Inter,sans-serif}
+.sankey .lk{opacity:0;transition:opacity .6s ease}
+.sankey.ready .lk{opacity:.34}
+.sankey.ready.focus .lk{opacity:.1;transition:opacity .18s}
+.sankey.ready.focus .lk.on{opacity:.7}
+.sankey text{font:12px Inter,sans-serif;font-variant-numeric:tabular-nums}
 .sankey text.nm{fill:var(--text);font-weight:500;font-size:12.5px}
 .sankey text.amt{fill:var(--muted)}
-.sankey text.halo{paint-order:stroke;stroke:var(--tile);stroke-width:4px;stroke-linejoin:round}
+.sankey text.amt.big{font-size:13px;fill:var(--text);opacity:.8}
+.sankey text .pc{fill:var(--faint)}
+.sankey .plate{pointer-events:none;fill:var(--tile);fill-opacity:.82;stroke:var(--line);stroke-width:1}
 .sankey .go{cursor:pointer}
-.sankey rect:hover{opacity:.85}
+.sankey .nodes rect{transition:opacity .18s}
+.sankey.focus .nodes rect:not(:hover){opacity:.75}
+.tip em{font-style:normal;color:var(--faint);margin-left:4px}
+@media (prefers-reduced-motion:reduce){.sankey .lk{transition:none}}
 .tip .tipx{display:block;max-width:240px;white-space:normal;color:var(--faint);font-size:12px}
 .u-w100{width:100%}
 a.cname{text-decoration:none}
