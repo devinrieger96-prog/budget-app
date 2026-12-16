@@ -16,6 +16,7 @@
     <input type="file" name="file" accept=".csv,.txt,.ofx,.qfx,.qif" required>
     <button class="btn">{{ icon('upload') }}Read File</button>
   </form>
+  <p class="muted small u-mt12">Have a budget spreadsheet with categories and monthly amounts? <a href="{{ url_for('sheet_import') }}">Import the whole spreadsheet</a> instead.</p>
 </section>
 {% else %}
 {% if state.kind == 'csv' %}

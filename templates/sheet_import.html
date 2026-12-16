@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}Import a spreadsheet · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Import{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('more') }}">{{ icon('left') }}More</a>
+<h1>Import a budget spreadsheet</h1>
+{% if step == 'upload' %}
+<section class="tile">
+  <form method="post" enctype="multipart/form-data" class="filebox" data-busy="Reading…">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="emptyart">{{ icon('upload') }}</div>
+    <h2>Choose your budget spreadsheet</h2>
+    <p class="muted">An <b>Excel</b> workbook (.xlsx) or <b>CSV</b>. From Google Sheets, use File, Download, Microsoft Excel to get every tab at once.</p>
+    <p class="muted small">It finds lists of transactions (a Date and an Amount column, with a description and category if you have them), monthly budgets (categories down the side, months across the top) and one-month budgets (a Budget or Planned column, maybe an Actual one). You'll see everything it found before anything is added, and importing the same file again adds nothing twice.</p>
+    <input type="file" name="file" accept=".xlsx,.xlsm,.csv,.tsv,.txt" required>
+    <button class="btn">{{ icon('upload') }}Read Spreadsheet</button>
+  </form>
+</section>
+{% else %}
+{% set per = plan.per %}
+<section class="tile">
+  <div class="head"><h2>What will be added</h2><span class="muted small">{{ state.name }}</span></div>
+  <ul class="u-mt6">
+    {% if plan.new_tx %}<li><b>{{ plan.new_tx }}</b> transaction{{ 's' if plan.new_tx != 1 }}{% if plan.tx_from %}, {{ fmt_short(plan.tx_from) }} to {{ fmt_short(plan.tx_to) }}{% endif %}{% if plan.uncategorized %} ({{ plan.uncategorized }} without a category; your rules and payees fill in what they can){% endif %}</li>{% endif %}
+    {% if plan.matched or plan.dupes %}<li class="muted">{% if plan.dupes %}{{ plan.dupes }} already here and skipped{% endif %}{% if plan.matched %}{{ ', ' if plan.dupes }}{{ plan.matched }} you'd entered by hand will be marked cleared{% endif %}</li>{% endif %}
+    {% if plan.budget %}<li><b>{{ plan.budget|length }}</b> budget amount{{ 's' if plan.budget|length != 1 }} for {{ plan.budget_months|length }} month{{ 's' if plan.budget_months|length != 1 }}{% if plan.budget_months %}, {{ month_name(plan.budget_months[0]) }}{% if plan.budget_months|length > 1 %} to {{ month_name(plan.budget_months[-1]) }}{% endif %}{% endif %}</li>{% endif %}
+    {% if plan.budget_kept %}<li class="muted">{{ plan.budget_kept }} month{{ 's' if plan.budget_kept != 1 }} already budgeted differently {{ 'will be replaced' if state.opts.overwrite else 'are kept as they are' }}</li>{% endif %}
+    {% if plan.new_cats %}<li><b>{{ plan.new_cats|length }}</b> new categor{{ 'ies' if plan.new_cats|length != 1 else 'y' }}:
+      {% for g, items in plan.new_cats|groupby('group') %}<span class="muted">{{ g }}{{ ' (new group)' if items[0].new_group }}:</span> {{ items|map(attribute='name')|join(', ') }}{{ '; ' if not loop.last }}{% endfor %}</li>{% endif %}
+    {% if plan.new_accounts %}<li>New account{{ 's' if plan.new_accounts|length != 1 }}: {{ plan.new_accounts|join(', ') }}</li>{% endif %}
+    {% if plan.skipped %}<li class="muted">{{ plan.skipped }} row{{ 's' if plan.skipped != 1 }} couldn't be read (no date or amount)</li>{% endif %}
+    {% if not plan.new_tx and not plan.budget and not plan.matched %}<li class="muted">Nothing new. Everything in this file is already in your budget, or every table below is skipped.</li>{% endif %}
+  </ul>
+  <form method="post" class="u-mt16 btnrow" data-busy="Importing…">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="t" value="{{ token }}">
+    <button class="btn" name="go" value="1" {{ 'disabled' if not plan.new_tx and not plan.budget and not plan.matched }}>{{ icon('upload') }}Import Everything</button>
+    <a class="btn ghost" href="{{ url_for('sheet_import') }}">Choose Another File</a>
+  </form>
+</section>
+
+<form method="get" data-autosubmit>
+  <input type="hidden" name="t" value="{{ token }}"><input type="hidden" name="remap" value="1">
+  {% set has_tx = state.tables|selectattr('use', 'equalto', 'tx')|list or state.tables|selectattr('use', 'equalto', 'spent')|list or state.tables|selectattr('with_actual')|list %}
+  {% if has_tx %}
+  <section class="tile">
+    <h2>Which account?</h2>
+    <div class="mapgrid">
+      <label>Transactions go into<select name="account">
+        {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if state.opts.account == a.id|string }}>{{ a.name }}</option>{% endfor %}
+        <option value="new" {{ 'selected' if state.opts.account == 'new' or not accounts }}>A new account…</option></select></label>
+      {% if state.opts.account == 'new' or not accounts %}<label>New account's name<input name="new_account" value="{{ state.opts.new_account }}" maxlength="60"></label>{% else %}<input type="hidden" name="new_account" value="{{ state.opts.new_account }}">{% endif %}
+    </div>
+    {% if state.tables|selectattr('type', 'equalto', 'tx')|selectattr('cols.account', 'ne', none)|list %}
+    <label class="check u-mt12"><input type="checkbox" name="account_col" value="1" {{ 'checked' if state.opts.account_col }}> Use the spreadsheet's Account column (accounts it names that you don't have yet are added)</label>
+    {% else %}<input type="hidden" name="account_col" value="{{ '1' if state.opts.account_col }}">{% endif %}
+  </section>
+  {% else %}<input type="hidden" name="account" value="{{ state.opts.account }}"><input type="hidden" name="new_account" value="{{ state.opts.new_account }}"><input type="hidden" name="account_col" value="{{ '1' if state.opts.account_col }}">{% endif %}
+  {% if state.tables|rejectattr('type', 'equalto', 'tx')|list %}
+  <section class="tile">
+    <label class="check"><input type="checkbox" name="overwrite" value="1" {{ 'checked' if state.opts.overwrite }}> Replace budget amounts I've already set for these months</label>
+  </section>
+  {% else %}<input type="hidden" name="overwrite" value="{{ '1' if state.opts.overwrite }}">{% endif %}
+
+  {% for t in state.tables %}
+  {% set sh = state.sheets[t.sheet] %}{% set p = t.id ~ '_' %}{% set info = per.get(t.id, {}) %}
+  <section class="tile">
+    <div class="head">
+      <h2>{{ sh.name }}{% if t.title and sh.name|lower not in t.title|lower %} · {{ t.title }}{% endif %}</h2>
+      <span class="muted small">{% if t.use != 'skip' %}{{ info.count or 0 }} {{ 'transaction' if t.use == 'tx' else 'amount' }}{{ 's' if (info.count or 0) != 1 }}{% if info.bad %}, {{ info.bad }} unreadable{% endif %}{% else %}Skipped{% endif %}</span>
+    </div>
+    <div class="mapgrid">
+      <label>Use it as<select name="{{ p }}use">
+        {% for k, label in uses.items() %}{% if (t.type == 'tx' and k in ('tx', 'skip')) or (t.type != 'tx' and k != 'tx') %}<option value="{{ k }}" {{ 'selected' if t.use == k }}>{{ label }}</option>{% endif %}{% endfor %}</select></label>
+      {% if t.type == 'months' %}
+        {% if t.months|selectattr(1, 'none')|list %}<label>Year<select name="{{ p }}year">{% for y in range(this_year - 15, this_year + 2)|reverse %}<option {{ 'selected' if y == t.year }}>{{ y }}</option>{% endfor %}</select></label>{% endif %}
+      {% elif t.type == 'plan' %}
+        <label>Month{% if t.month_guessed %} <span class="muted small">(check this)</span>{% endif %}<input type="month" name="{{ p }}month" value="{{ t.month }}"></label>
+      {% else %}
+        <label>Money in or out<select name="{{ p }}sign">{% for k, label in signs %}<option value="{{ k }}" {{ 'selected' if t.sign == k }}>{{ label }}</option>{% endfor %}</select></label>
+      {% endif %}
+    </div>
+    {% if t.type == 'plan' and t.cols.actual is not none %}
+    <label class="check u-mt12"><input type="checkbox" name="{{ p }}actual" value="1" {{ 'checked' if t.with_actual }}> Also add the Actual column as one transaction per category (leave off if the transactions are in the file too)</label>
+    {% elif t.type == 'plan' %}<input type="hidden" name="{{ p }}actual" value="">{% endif %}
+    {% if t.use == 'spent' %}<p class="muted small u-mt12">Each category's amount for a month is added as one transaction on the month's last day.</p>{% endif %}
+    {% if t.type == 'tx' and t.use == 'tx' %}
+    {% set head = sh.rows[t.head] if t.head >= 0 and t.header else [] %}
+    {% set first = sh.rows[t.head + 1] if t.head + 1 < sh.rows|length else [] %}
+    <details class="u-mt12"><summary class="muted small">Columns</summary>
+      <div class="mapgrid u-mt6">
+        {% for key, label in [('date', 'Date'), ('payee', 'Description'), ('category', 'Category'), ('amount', 'Amount'), ('outflow', 'Or: money out'), ('inflow', 'and money in'), ('notes', 'Notes'), ('account', 'Account')] %}
+        <label>{{ label }}<select name="{{ p }}{{ key }}"><option value="">—</option>
+          {% for i in range(t.span[0], t.span[1]) %}<option value="{{ i }}" {{ 'selected' if t.cols[key] == i }}>{{ text(head[i]) if i < head|length and head[i] is not none else 'Column %d'|format(i + 1) }}{% if i < first|length and first[i] is not none %} (e.g. {{ text(first[i])[:16] }}){% endif %}</option>{% endfor %}</select></label>
+        {% endfor %}
+        <label>Dates look like<select name="{{ p }}date_format">{% for f, ex in date_formats %}<option value="{{ f }}" {{ 'selected' if f == t.date_format }}>{{ ex }}</option>{% endfor %}</select></label>
+      </div>
+    </details>
+    {% endif %}
+    {% if t.use != 'skip' and info.preview %}
+    <div class="previewtable u-mt12"><table>
+      {% if t.type == 'tx' %}
+      <thead><tr><th>Date</th><th>Description</th><th>Category</th><th class="right">Amount</th></tr></thead>
+      <tbody>{% for r in info.preview %}<tr><td class="nowrap">{{ fmt_short(r.date) }}</td><td>{{ r.payee }}</td><td class="muted">{{ plan.cats[r.cat].name if r.cat else '' }}</td><td class="right num {{ 'amt-in' if r.amount > 0 }}">{{ r.amount|money(true) }}</td></tr>{% endfor %}</tbody>
+      {% else %}
+      <thead><tr><th>Category</th><th>Month</th><th class="right">{{ 'Budgeted' if t.use == 'budget' else 'Spent' }}</th></tr></thead>
+      <tbody>{% for label, m, amt in info.preview %}<tr><td>{{ label }}</td><td class="nowrap">{{ month_name(m, short=True) }}</td><td class="right num">{{ amt|abs|money }}</td></tr>{% endfor %}</tbody>
+      {% endif %}
+    </table></div>
+    {% if info.count > info.preview|length %}<p class="muted small">And {{ info.count - info.preview|length }} more{% if info.months|length > 1 %}, {{ month_name(info.months[0], short=True) }} to {{ month_name(info.months[-1], short=True) }}{% endif %}.</p>{% endif %}
+    {% elif t.use != 'skip' %}<p class="muted small u-mt12">Nothing could be read from this table{{ '. Check the columns above' if t.type == 'tx' }}.</p>{% endif %}
+  </section>
+  {% endfor %}
+  <button class="btn ghost" data-hideauto>Update</button>
+</form>
+{% endif %}
+{% endblock %}
