@@ -89,3 +89,7 @@ Every push to `main` builds `ghcr.io/devinrieger96-prog/budget-app:latest` with 
 `unraid-template.xml` (port 8100).
 
 The look follows the shared DevinServer style guide (`STYLE.md` in music-app).
+
+## Server dashboard
+
+Set `DASHBOARD_KEY` to the same key as the [server dashboard](https://github.com/devinrieger96-prog/unraid-dashboard) and its **App health** tile shows how many budgets and people there are and the last backup. `GET /api/dashboard/health` (with `Authorization: Bearer <key>`) answers with counts only.
