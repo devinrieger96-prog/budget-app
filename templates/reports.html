@@ -16,6 +16,15 @@
 </div>
 
 <section class="tile charttile">
+  <div class="head"><h2>Where your money went</h2>
+    <ul class="legend"><li><i class="s-in"></i>Income</li><li><i class="s-out"></i>Spending</li><li><i class="s-save"></i>{{ 'Saved' if income_total >= spent_total else 'From savings' }}</li></ul></div>
+  {% if sankey.income or sankey.spending %}
+  <div class="chart sankey" data-chart="sankey" role="img" aria-label="Income by source flowing into spending by group and category, {{ money.month_name(start) }}{% if start != end %} to {{ money.month_name(end) }}{% endif %}"></div>
+  <p class="muted small u-m0">Hover or tap a flow to see the amount. Tap a category to see its transactions.</p>
+  {% else %}<p class="muted">No income or spending in categories for this time yet.</p>{% endif %}
+</section>
+
+<section class="tile charttile">
   <div class="head"><h2>Spending by category</h2><span class="muted small">{{ money.month_name(start) }}{% if start != end %} to {{ money.month_name(end) }}{% endif %}</span></div>
   {% if spending %}
   {% set top = spending[0].amount %}

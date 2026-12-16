@@ -543,7 +543,7 @@ code{background:var(--inset);border:1px solid var(--line);border-radius:6px;padd
   .acctsum b{font-size:16px}
 }
 .sideadd{margin:0 0 12px;justify-content:center;width:100%}
-:root{--series-in:#338ced;--series-out:#e76624}
+:root{--series-in:#338ced;--series-out:#e76624;--series-save:#3fbf73}
 .back{display:inline-flex;align-items:center;gap:4px;color:var(--muted);text-decoration:none;font-size:14px;font-weight:500;align-self:flex-start;margin-bottom:-8px}
 .back .ic{width:16px;height:16px}.back:hover{color:var(--text)}
 .avatar.blank{background:var(--track)}
@@ -573,6 +573,16 @@ input.amtbig{font:600 22px "Space Grotesk",Inter,sans-serif;text-align:right}
 .u-b0{border:0 !important}
 .s-in{background:var(--series-in)}
 .s-out{background:var(--series-out)}
+.s-save{background:var(--series-save)}
+.sankey .lk{opacity:.28;transition:opacity .15s}
+.sankey .lk.on{opacity:.6}
+.sankey text{font:12px Inter,sans-serif}
+.sankey text.nm{fill:var(--text);font-weight:500;font-size:12.5px}
+.sankey text.amt{fill:var(--muted)}
+.sankey text.halo{paint-order:stroke;stroke:var(--tile);stroke-width:4px;stroke-linejoin:round}
+.sankey .go{cursor:pointer}
+.sankey rect:hover{opacity:.85}
+.tip .tipx{display:block;max-width:240px;white-space:normal;color:var(--faint);font-size:12px}
 .u-w100{width:100%}
 a.cname{text-decoration:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
