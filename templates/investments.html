@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, acct_icon with context %}
+{% import "_invest.html" as inv with context %}
+{% block title %}Investments · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Investments{% endblock %}
+{% block head %}<script src="{{ asset('charts.js') }}" defer></script><script src="{{ asset('invest.js') }}" defer></script>{% endblock %}
+{% block content %}
+<div class="titlerow">
+  <h1>Investments</h1>
+  {% if inv_accts %}<div class="btnrow">
+    <form method="post" action="{{ url_for('prices_refresh') }}" class="inline" data-busy="Checking…"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('investments', range=range) }}"><button class="btn ghost">{{ icon('repeat') }}<span>Update Prices</span></button></form>
+    <button type="button" class="btn" data-addtrade>{{ icon('plus') }}<span>Add Trade</span></button></div>{% endif %}
+</div>
+{% if not inv_accts %}
+<div class="tile hero">
+  <div class="emptyart">{{ icon('trend') }}</div>
+  <h2>No investment accounts yet</h2>
+  <p class="muted">Add an account with the type <b>Investment</b> (an RRSP, a TFSA, a brokerage account). Then add the stocks and funds in it, and its balance follows the market.</p>
+  <a class="btn" href="{{ url_for('accounts', add=1) }}">{{ icon('plus') }}Add an Account</a>
+</div>
+{% else %}
+{{ inv.summary(total.value, total.cost, total.day, cash, change, dict(ranges)[range]) }}
+{{ inv.perf_chart(has_chart, ranges, range, url_for('investments')) }}
+{% for a in inv_accts %}
+<section class="tile invacct">
+  <h2><a class="grow plainlink" href="{{ url_for('account', aid=a.id) }}">{{ acct_icon(a.kind) }}{{ a.name }}</a><span class="num">{{ a.balance|money }}</span></h2>
+  {% set h = held.get(a.id) %}
+  {% if h and h.rows %}{{ inv.holdings_list(h.rows) }}{% else %}<p class="muted">No shares yet.</p>{% endif %}
+  <p class="muted small u-m0">Cash {{ a.cash|money }}{% if h and h.realized %} · Gains from sales {{ h.realized|money(true) }}{% endif %}</p>
+</section>
+{% endfor %}
+{{ inv.trades_list(trades, true) }}
+<p class="muted small">Prices are from Yahoo Finance and update every 15 minutes. Stocks priced in another currency are converted at that day's exchange rate.</p>
+{{ inv.trade_sheet(inv_accts, url_for('investments', range=range)) }}
+<script type="application/json" id="chartdata">{{ chart|safe }}</script>
+{% endif %}
+{% endblock %}

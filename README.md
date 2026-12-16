@@ -35,6 +35,14 @@ and phones.
 - **Accounts.** Chequing, savings, credit cards, cash, loans, investments and more. On-budget
   accounts feed the budget; off-budget ones (investments, mortgage) only count toward net worth.
   Reconcile against your statement, close old accounts.
+- **Investments.** In an investment account, add each stock, ETF or fund you buy or sell (symbol search,
+  and the day's closing price filled in). The account is then worth its cash plus its shares at today's
+  price, and that flows into the sidebar, Accounts and net worth. Prices come from Yahoo Finance (no key)
+  every 15 minutes (`PRICE_REFRESH_MINUTES`), splits are followed, and shares in another currency are
+  converted at the day's rate. Each account and the *Investments* page show holdings (shares, average cost,
+  today's change, gain) and a performance chart (worth against money put in, 1M to All). A buy can come out
+  of the account's cash and a sale can go back in; something Yahoo doesn't know (a GIC) can have its price
+  typed in.
 - **Transactions.** Add from anywhere with the *+* button. Splits across categories, transfers
   between accounts, cleared ticks, search and filters, bulk edit and delete, and CSV export.
   Payees remember their last category.

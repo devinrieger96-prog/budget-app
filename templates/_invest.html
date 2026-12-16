@@ -1,0 +1,128 @@
+{# Investments: the pieces shared by the Investments page and an investment account's page. #}
+{% from "_icons.html" import icon with context %}
+
+{% macro shares(n) %}{{ ('%.4f' % n).rstrip('0').rstrip('.') }}{% endmacro %}
+{% macro price(v, currency) %}{{ money.symbol(currency) if currency == budget().currency else currency ~ ' ' }}{{ '{:,.2f}'.format(v) if v >= 1 or v == 0 else '{:,.4f}'.format(v) }}{% endmacro %}
+{% macro pct(v) %}{% if v is not none %}{{ '+' if v > 0 }}{{ '%.2f' % v }}%{% endif %}{% endmacro %}
+
+{% macro summary(value, cost, day, cash=none, change=none, range_label='') %}
+<div class="stats invstats">
+  <div class="tile stat"><div class="statlabel">Worth today</div><div class="statnum num">{{ (value + (cash or 0))|money }}</div>
+    {% if cash is not none %}<div class="muted small">{{ value|money }} in shares · {{ cash|money }} cash</div>{% endif %}</div>
+  <div class="tile stat"><div class="statlabel">Today</div><div class="statnum num {{ 'pos' if day > 0 else 'neg' if day < 0 }}">{{ day|money(true) }}</div>
+    <div class="muted small">{{ pct(day / (value - day) * 100) if value - day else '' }}</div></div>
+  <div class="tile stat"><div class="statlabel">Gain on shares held</div><div class="statnum num {{ 'pos' if value > cost else 'neg' if value < cost }}">{{ (value - cost)|money(true) }}</div>
+    <div class="muted small">{{ pct((value - cost) / cost * 100) if cost else '' }}{% if cost %} on {{ cost|money }} paid{% endif %}</div></div>
+  {% if change is not none %}<div class="tile stat"><div class="statlabel">Gain, {{ range_label }}</div><div class="statnum num {{ 'pos' if change > 0 else 'neg' if change < 0 }}">{{ change|money(true) }}</div>
+    <div class="muted small">Not counting money put in or taken out</div></div>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro perf_chart(has_chart, ranges, key, here) %}
+<section class="tile charttile">
+  <div class="head"><h2>Performance</h2>
+    <ul class="legend"><li><i class="s-val"></i>Worth</li><li><i class="s-cost dashed"></i>Put in</li></ul></div>
+  <div class="chips" role="navigation" aria-label="Time">
+    {% for k, label in ranges %}<a class="chip {{ 'on' if k == key }}" href="{{ here }}?range={{ k }}">{{ label }}</a>{% endfor %}
+  </div>
+  {% if has_chart %}
+  <div class="chart" data-chart="perf" role="img" aria-label="What the investments were worth each day, against the money put in"></div>
+  <p class="muted small u-m0">Worth is cash plus shares at each day's closing price. Put in is cash plus what the shares cost, so the gap between the lines is the gain.</p>
+  {% else %}
+  <p class="muted">Add a trade and the chart fills in from its date, using each day's closing prices.</p>
+  {% endif %}
+</section>
+{% endmacro %}
+
+{% macro holdings_list(rows, back) %}
+<div class="holds">
+  <div class="hold head"><span>Holding</span><span class="right hidephone">Shares</span><span class="right hidephone">Avg cost</span><span class="right hidephone">Price</span><span class="right">Worth</span><span class="right hidephone">Today</span><span class="right">Gain</span><span></span></div>
+  {% for r in rows %}
+  <div class="hold">
+    <span class="hname"><b>{{ r.symbol }}</b><span class="muted small">{{ r.name or ('Not found on Yahoo Finance' if r.error else '') }}</span>
+      <span class="muted small showphone">{{ shares(r.shares) }} × {{ price(r.price, r.currency) }}</span></span>
+    <span class="right num hidephone">{{ shares(r.shares) }}</span>
+    <span class="right num hidephone">{{ price(r.avg, r.currency) }}</span>
+    <span class="right num hidephone">{{ price(r.price, r.currency) }}{% if r.manual %}<span class="muted small" title="Typed in">typed in</span>{% elif not r.priced %}<span class="muted small" title="No price found, so what was paid">paid</span>{% endif %}</span>
+    <span class="right num"><b>{{ r.value|money }}</b><span class="muted small">{{ '%.0f' % r.weight }}%</span></span>
+    <span class="right num hidephone {{ 'pos' if r.day > 0 else 'neg' if r.day < 0 }}">{{ r.day|money(true) }}<span class="small">{{ pct(r.day_pct) }}</span></span>
+    <span class="right num {{ 'pos' if r.gain > 0 else 'neg' if r.gain < 0 }}">{{ r.gain|money(true) }}<span class="small">{{ pct(r.gain_pct) }}</span></span>
+    <span class="right"><button type="button" class="iconbtn" data-setprice="{{ r.symbol }}" data-price="{{ '%.4f' % r.price }}" data-manual="{{ 1 if r.manual or r.error else '' }}" aria-label="Set the price of {{ r.symbol }}" title="Set the price">{{ icon('edit') }}</button></span>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro trades_list(trades, show_account=false) %}
+{% if trades %}
+<details class="more tile trades">
+  <summary>{{ icon('right') }}Trades <span class="muted">({{ trades|length }})</span></summary>
+  <div class="txlist">
+  {% for t in trades %}
+    <button type="button" class="trade" data-trade='{{ {"id": t.id, "account_id": t.account_id, "symbol": t.symbol, "date": t.date, "shares": t.shares|abs, "side": "buy" if t.shares > 0 else "sell", "price": t.price, "fees": t.fees, "use_cash": 1 if t.tx_id else 0, "notes": t.notes, "name": t.name, "currency": t.currency}|tojson|forceescape }}'>
+      <span class="tdate">{{ fmt_short(t.date) }}</span>
+      <span class="grow"><b>{{ 'Bought' if t.shares > 0 else 'Sold' }} {{ shares(t.shares|abs) }} {{ t.symbol }}</b>
+        <span class="muted small">at {{ price(t.price, t.currency) }}{% if t.fees %} + {{ price(t.fees, t.currency) }} fees{% endif %}{% if show_account %} · {{ (accounts_list()|selectattr('id', 'equalto', t.account_id)|first).name }}{% endif %}{% if t.tx_id %} · from cash{% endif %}{% if t.notes %} · {{ t.notes }}{% endif %}</span></span>
+      <span class="num {{ 'amt-in' if t.shares < 0 }}">{{ (t.total if t.shares < 0 else -t.total)|money(true) }}</span>
+    </button>
+  {% endfor %}
+  </div>
+</details>
+{% endif %}
+{% endmacro %}
+
+{% macro trade_sheet(accounts, back) %}
+<dialog id="tradesheet" class="sheet">
+  <form method="post" action="{{ url_for('trade_save') }}" data-tradeform data-currency="{{ budget().currency }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input type="hidden" name="id" value="">
+    <div class="sheethead"><h2 data-tradetitle>Add a trade</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="seg" role="radiogroup" aria-label="Buy or sell">
+      <label><input type="radio" name="side" value="buy" checked>Bought</label>
+      <label><input type="radio" name="side" value="sell">Sold</label>
+    </div>
+    {% if accounts|length > 1 %}
+    <label>Account<select name="account_id">{% for a in accounts %}<option value="{{ a.id }}" data-cash="{{ a.cash }}">{{ a.name }}</option>{% endfor %}</select></label>
+    {% else %}
+    <input type="hidden" name="account_id" value="{{ accounts[0].id }}" data-cash="{{ accounts[0].cash }}">
+    {% endif %}
+    <div class="symbox">
+      <label>Stock, ETF or fund<input name="symbol" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Symbol or name, e.g. AAPL or XEQT" data-symin></label>
+      <div class="symlist" data-symlist hidden></div>
+      <div class="muted small" data-symname>Canadian symbols end in .TO (XEQT.TO). Start typing to search.</div>
+    </div>
+    <div class="formgrid">
+      <label>Date<input type="date" name="date" required data-tdate></label>
+      <label>Shares<input name="shares" inputmode="decimal" required placeholder="10" data-tshares></label>
+      <label>Price per share<span data-tcur hidden></span><input name="price" inputmode="decimal" required placeholder="0.00" data-tprice></label>
+      <label>Fees<input name="fees" inputmode="decimal" placeholder="0.00" data-tfees></label>
+    </div>
+    <p class="tradetotal"><span class="muted">Total</span> <b class="num" data-ttotal>0.00</b></p>
+    <label class="check"><input type="checkbox" name="use_cash" value="1" data-usecash> <span data-cashlabel>Take it from the account's cash</span></label>
+    <p class="muted small u-up6" data-cashhint>Leave this off for shares you already had before you added the account, so they aren't counted twice.</p>
+    <label>Notes<input name="notes" maxlength="200" placeholder="Optional"></label>
+    <div class="sheetbtns">
+      <button class="link danger" name="action" value="delete" data-tdelete hidden data-confirm-click="Delete this trade? Its cash transaction goes too.">Delete</button>
+      <span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="pricesheet" class="sheet">
+  <form method="post" action="{{ url_for('manual_price') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input type="hidden" name="symbol" value="" data-psym>
+    <div class="sheethead"><h2>Price of <span data-psymname></span></h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <p class="muted">For something Yahoo Finance doesn't know, like a GIC or a fund at work, type its price from your statement. It's used from that day on until you type a new one.</p>
+    <div class="formgrid">
+      <label>Price of one share<input name="price" inputmode="decimal" required data-pprice></label>
+      <label>As of<input type="date" name="date" data-pdate></label>
+    </div>
+    <div class="sheetbtns">
+      <button class="link" name="action" value="market" formnovalidate data-pmarket hidden>Use market prices</button>
+      <span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+{% endmacro %}

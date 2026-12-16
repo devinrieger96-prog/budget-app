@@ -24,6 +24,7 @@ import avatars
 import backup
 import engine
 import importers
+import invest
 import money
 import plexauth
 import worker
@@ -32,7 +33,7 @@ from db import DATA_DIR, connect, init_db, now_iso
 APP_NAME = os.environ.get("APP_NAME", "DevinServer")
 TRUST_PROXY = int(os.environ.get("TRUST_PROXY", "0") or 0)
 ALLOW_FRIENDS = os.environ.get("ALLOW_FRIENDS", "true").lower() in ("1", "true", "yes")
-LIMITS = {"login": (20, 15), "import": (40, 15)}  # (max tries, minutes)
+LIMITS = {"login": (20, 15), "import": (40, 15), "prices": (6, 10)}  # (max tries, minutes)
 # App colour (same eight as the music app).
 THEMES = {"orange": "#f26b2a", "red": "#e63946", "pink": "#e8448f", "purple": "#7c5cf0",
           "blue": "#2f7cf6", "teal": "#14b8a6", "green": "#22c55e", "yellow": "#eab308"}
@@ -311,6 +312,13 @@ def accounts_list(include_closed=True):
                             (bid(),)).fetchall()
         g.accounts = [dict(r, balance=bals.get(r["id"], {}).get("balance", 0),
                            cleared=bals.get(r["id"], {}).get("cleared", 0)) for r in rows]
+        # An investment account is worth its cash plus its shares at today's prices.
+        inv = [a for a in g.accounts if a["kind"] == "investment"]
+        held = invest.holdings(db(), bid(), cur(), [a["id"] for a in inv]) if inv else {}
+        for a in inv:
+            h = held.get(a["id"])
+            a["cash"], a["holdings"] = a["balance"], (h["value"] if h else 0)
+            a["balance"] += a["holdings"]
     return g.accounts if include_closed else [a for a in g.accounts if not a["closed"]]
 
 
@@ -964,7 +972,7 @@ def account_save():
                      (name, kind, (f.get("note") or "")[:300], aid))
         conn.execute("UPDATE payees SET name = ? WHERE transfer_account_id = ?", ("Transfer: %s" % name, aid))
         if f.get("action") == "close":
-            bal = engine.balances(conn, bid()).get(aid, {}).get("balance", 0)
+            bal = next((x["balance"] for x in accounts_list() if x["id"] == aid), 0)
             if bal:
                 flash("Bring %s to zero first (move the money to another account), then close it." % name)
             else:
@@ -1027,6 +1035,213 @@ def account_reconcile(aid):
         flash("%s is reconciled at %s." % (a["name"], fmt(bank)))
     conn.commit()
     return redirect(url_for("account", aid=aid))
+
+
+# ---------- investments ----------
+
+def _num(text):
+    """A share count or a price as typed: "1,234.5678" -> 1234.5678. None if it isn't a number."""
+    s = str(text or "").strip().replace(",", "").replace("$", "").replace(" ", "")
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v if v == v and abs(v) < 1e12 else None
+
+
+def _perf_chart(account_ids, key):
+    pts = invest.performance(db(), bid(), cur(), account_ids, key)
+    rows = [{"label": fmt_short(p["date"]), "value": p["value"], "cost": p["cost"], "f": fmt(p["value"]),
+             "fc": fmt(p["cost"]), "fg": fmt(p["value"] - p["cost"], True)} for p in pts]
+    change = (pts[-1]["value"] - pts[0]["value"]) - (pts[-1]["cost"] - pts[0]["cost"]) if len(pts) > 1 else 0
+    return {"symbol": money.symbol(cur()), "perf": rows}, change
+
+
+def _trades_view(account_ids):
+    rows = []
+    syms = {r["symbol"]: r for r in db().execute("SELECT symbol, name, currency FROM securities")}
+    for t in reversed(invest.load_trades(db(), bid(), account_ids)):
+        sec = syms.get(t["symbol"])
+        t["name"] = sec["name"] if sec else ""
+        t["currency"] = (sec["currency"] if sec else "") or cur()
+        t["total"] = int(round((abs(t["shares"]) * t["price"] + (t["fees"] if t["shares"] > 0 else -t["fees"])) * t["rate"] * 100))
+        rows.append(t)
+    return rows
+
+
+def _investment_page(a):
+    key = request.args.get("range") if request.args.get("range") in dict(invest.RANGES) else "1y"
+    held = invest.holdings(db(), bid(), cur(), [a["id"]]).get(a["id"]) or {"rows": [], "value": 0, "cost": 0, "day": 0, "realized": 0}
+    chart, change = _perf_chart([a["id"]], key)
+    return {"held": held, "chart": json.dumps(chart), "has_chart": len(chart["perf"]) > 1, "range": key,
+            "ranges": invest.RANGES, "change": change, "trades": _trades_view([a["id"]]),
+            "accounts": [a], "edit": request.args.get("trade", type=int)}
+
+
+@app.route("/investments")
+@login_required
+def investments():
+    key = request.args.get("range") if request.args.get("range") in dict(invest.RANGES) else "1y"
+    accts = [a for a in accounts_list() if a["kind"] == "investment" and not a["closed"]]
+    ids = [a["id"] for a in accts]
+    held = invest.holdings(db(), bid(), cur(), ids) if ids else {}
+    total = {"value": sum(h["value"] for h in held.values()), "cost": sum(h["cost"] for h in held.values()),
+             "day": sum(h["day"] for h in held.values())}
+    chart, change = _perf_chart(ids, key) if ids else ({"perf": []}, 0)
+    return render_template("investments.html", page="investments", inv_accts=accts, held=held, total=total,
+                           chart=json.dumps(chart), has_chart=len(chart["perf"]) > 1, range=key, ranges=invest.RANGES,
+                           change=change, cash=sum(a["cash"] for a in accts), trades=_trades_view(ids)[:50],
+                           today=dt.date.today())
+
+
+@app.route("/investments/trade", methods=["POST"])
+@login_required
+def trade_save():
+    f, conn, b = request.form, db(), bid()
+    tid = f.get("id", type=int)
+    old = None
+    if tid:
+        old = conn.execute("SELECT * FROM trades WHERE id = ? AND budget_id = ?", (tid, b)).fetchone()
+        if not old:
+            abort(404)
+    aid = f.get("account_id", type=int) or (old["account_id"] if old else None)
+    a = _account_or_404(aid)
+    back = back_to(url_for("account", aid=aid))
+    if f.get("action") == "delete" and old:
+        if old["tx_id"]:
+            engine.delete_tx(conn, b, old["tx_id"])
+        conn.execute("DELETE FROM trades WHERE id = ?", (tid,))
+        conn.commit()
+        flash("Deleted the %s trade." % old["symbol"])
+        return redirect(back)
+    if a["kind"] != "investment":
+        flash("Shares can only go in an investment account.")
+        return redirect(back)
+    symbol = invest.clean_symbol(f.get("symbol"))
+    shares, price, fees = _num(f.get("shares")), _num(f.get("price")), _num(f.get("fees")) or 0.0
+    day = money.parse_date(f.get("date"), dt.date.today())
+    if day > dt.date.today():
+        day = dt.date.today()
+    if not symbol or not shares or shares <= 0 or price is None or price < 0 or fees < 0:
+        flash("Fill in the symbol, how many shares and the price per share.")
+        return redirect(back)
+    sell = f.get("side") == "sell"
+    invest.ensure(conn, symbol, day.isoformat(), cur())
+    if sell:   # can't sell more than is held that day
+        P = invest.Prices(conn, b, {symbol}, cur())
+        others = [t for t in invest.load_trades(conn, b, [aid]) if t["id"] != tid]
+        have = invest.positions(others, P, day.isoformat()).get((aid, symbol), {}).get("shares", 0) / \
+            P.split_factor(symbol, day.isoformat())
+        if shares > have + 1e-6:
+            flash("%s only had %s shares of %s on %s." % (a["name"], ("%.4f" % have).rstrip("0").rstrip("."),
+                                                        symbol, fmt_short(day.isoformat())))
+            return redirect(back)
+    sec = conn.execute("SELECT currency FROM securities WHERE symbol = ?", (symbol,)).fetchone()
+    rate = invest.rate_for(conn, sec["currency"] if sec else "", cur(), day.isoformat())
+    signed = -shares if sell else shares
+    notes = (f.get("notes") or "").strip()[:200]
+    if old:
+        conn.execute("UPDATE trades SET account_id = ?, symbol = ?, date = ?, shares = ?, price = ?, fees = ?, rate = ?, "
+                     "notes = ? WHERE id = ?", (aid, symbol, day.isoformat(), signed, price, fees, rate, notes, tid))
+        if old["tx_id"]:
+            engine.delete_tx(conn, b, old["tx_id"])
+            conn.execute("UPDATE trades SET tx_id = NULL WHERE id = ?", (tid,))
+    else:
+        tid = conn.execute("INSERT INTO trades (budget_id, account_id, symbol, date, shares, price, fees, rate, notes, "
+                           "created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                           (b, aid, symbol, day.isoformat(), signed, price, fees, rate, notes, current_user()["id"],
+                            now_iso())).lastrowid
+    if f.get("use_cash") == "1":
+        total = shares * price + (-fees if sell else fees)
+        cents = int(round(total * rate * 100))
+        t = {"shares": signed, "price": price}
+        sym_cur = sec["currency"] if sec and sec["currency"] else cur()
+        note = invest.describe(t, money.symbol(sym_cur) if sym_cur == cur() else sym_cur + " ")
+        if notes:
+            note += " · " + notes
+        tx = engine.add_tx(conn, b, current_user()["id"], aid, day.isoformat(), cents if sell else -cents,
+                           engine.payee_id(conn, b, symbol), None, note, cleared=1, learn=False)
+        conn.execute("UPDATE trades SET tx_id = ? WHERE id = ?", (tx, tid))
+    conn.commit()
+    s = conn.execute("SELECT error, name FROM securities WHERE symbol = ?", (symbol,)).fetchone()
+    if s is None or s["error"]:
+        flash("Saved. %s wasn't found on Yahoo Finance, so it's valued at what you paid. Check the symbol "
+              "(Canadian ones end in .TO, like XEQT.TO), or type its price in on the holding." % symbol)
+    else:
+        flash("%s %s %s." % ("Sold" if sell else "Bought", ("%f" % shares).rstrip("0").rstrip("."), s["name"] or symbol))
+    return redirect(back)
+
+
+@app.route("/investments/price", methods=["POST"])
+@login_required
+def manual_price():
+    """Type in a price for something the market doesn't know (or put it back on market prices)."""
+    f, conn = request.form, db()
+    symbol = invest.clean_symbol(f.get("symbol"))
+    back = back_to(url_for("investments"))
+    if not conn.execute("SELECT 1 FROM trades WHERE budget_id = ? AND symbol = ?", (bid(), symbol)).fetchone():
+        abort(404)
+    if f.get("action") == "market":
+        conn.execute("DELETE FROM manual_prices WHERE budget_id = ? AND symbol = ?", (bid(), symbol))
+        conn.commit()
+        flash("%s follows market prices again." % symbol)
+        return redirect(back)
+    price = _num(f.get("price"))
+    if price is None or price < 0:
+        flash("Type the price of one share.")
+        return redirect(back)
+    day = money.parse_date(f.get("date"), dt.date.today())
+    conn.execute("INSERT OR REPLACE INTO manual_prices (budget_id, symbol, date, price) VALUES (?,?,?,?)",
+                 (bid(), symbol, day.isoformat(), price))
+    conn.commit()
+    flash("%s is now %s a share." % (symbol, "{:,.2f}".format(price)))
+    return redirect(back)
+
+
+@app.route("/investments/refresh", methods=["POST"])
+@login_required
+def prices_refresh():
+    conn = db()
+    if limited("prices", str(current_user()["id"])):
+        flash("Prices were just checked. Try again in a few minutes.")
+        return redirect(back_to(url_for("investments")))
+    want = invest.needed(conn)
+    mine = {r[0] for r in conn.execute("SELECT DISTINCT symbol FROM trades WHERE budget_id = ?", (bid(),))}
+    failed = []
+    for sym, start in want.items():
+        if sym in mine or sym.endswith("=X"):
+            try:
+                invest.refresh(conn, sym, start)
+            except Exception:
+                failed.append(sym)
+            conn.commit()
+    flash("Couldn't reach Yahoo Finance just now. Prices will update on their own." if failed else "Prices are up to date.")
+    return redirect(back_to(url_for("investments")))
+
+
+@app.route("/api/invest/search")
+@login_required
+def api_invest_search():
+    try:
+        return jsonify(results=invest.search(request.args.get("q", "")[:60]))
+    except Exception:
+        return jsonify(results=[])
+
+
+@app.route("/api/invest/quote")
+@login_required
+def api_invest_quote():
+    symbol = invest.clean_symbol(request.args.get("symbol"))
+    day = money.parse_date(request.args.get("date"), dt.date.today())
+    if not symbol:
+        return jsonify(found=False)
+    try:
+        q = invest.quote_on(db(), symbol, min(day, dt.date.today()).isoformat())
+    except Exception:
+        return jsonify(found=False, error="Couldn't reach Yahoo Finance.")
+    if not q:
+        return jsonify(found=False)
+    return jsonify(found=True, **q)
 
 
 # ---------- transactions ----------
@@ -1134,13 +1349,14 @@ def account(aid):
     where, args, words = _filters()
     limit = min(request.args.get("limit", PAGE_SIZE, type=int), 5000)
     rows, more = _tx_query("t.account_id = ? AND " + where, [aid] + args, limit)
-    if not words:   # running balance down the list
-        run = a["balance"]
+    if not words:   # running balance down the list (an investment account's cash, without its shares)
+        run = a.get("cash", a["balance"])
         for r in rows:
             r["running"] = run
             run -= r["amount"]
+    inv = _investment_page(a) if a["kind"] == "investment" else None
     return render_template("transactions.html", page="account", rows=rows, more=more, limit=limit, account=a,
-                           filters=words, payees=payee_names(), payee_cats=payee_categories())
+                           filters=words, payees=payee_names(), payee_cats=payee_categories(), inv=inv)
 
 
 def _splits_from_form(f, sign):
@@ -1653,9 +1869,14 @@ def reports():
         "SELECT substr(date, 1, 7) AS m, SUM(amount) AS s FROM transactions WHERE budget_id = ? AND parent_id IS NULL "
         "AND date >= ? GROUP BY 1", (b, m_start + "-01"))}
     run = base
-    for m in money.month_range(m_start, m_end):
+    months = money.month_range(m_start, m_end)
+    today_s = dt.date.today().isoformat()
+    ends = {m: min(money.month_end(m).isoformat(), today_s) for m in months}
+    shares = invest.values_on(conn, b, cur(), sorted(set(ends.values())))   # investments at market
+    for m in months:
         run += by_month.get(m, 0)
-        nw.append({"month": m, "label": money.month_name(m, short=True, year=False), "value": run})
+        nw.append({"month": m, "label": money.month_name(m, short=True, year=False),
+                   "value": run + sum(shares.get(ends[m], {}).values())})
     income_total = sum(f_["income"] for f_ in flow_list if start <= f_["month"] <= end)
     spent_total = sum(f_["spent"] for f_ in flow_list if start <= f_["month"] <= end)
     chart = {"currency": cur(), "symbol": money.symbol(cur()),
@@ -1883,7 +2104,7 @@ def healthz():
 # ---------- installable app (phone and desktop) ----------
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-PRECACHE = ["style.css", "app.js", "charts.js", "install.js", "install.css", "icon-192.png"]
+PRECACHE = ["style.css", "app.js", "charts.js", "invest.js", "install.js", "install.css", "icon-192.png"]
 
 
 def _asset_version():
@@ -1949,5 +2170,9 @@ def offline():
 
 
 init_db()
+_c = connect()
+invest.init(_c)
+_c.close()
 backup.start()
 worker.start()
+invest.start()
