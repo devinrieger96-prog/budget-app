@@ -608,14 +608,13 @@
     howSync();
   }
 
-  // Mortgage history: a run of regular payments, or one lump sum.
+  // Mortgage: a payment change, or one lump sum.
   var histForm = $('[data-histform]');
   if (histForm) {
     var histSync = function () {
-      var lump = (histForm.querySelector('input[name=kind]:checked') || {}).value === 'lump';
-      $$('[data-histregular]', histForm).forEach(function (el) { el.hidden = lump; });
+      var lump = (histForm.querySelector('input[name=action]:checked') || {}).value === 'history';
+      $$('[data-histchange]', histForm).forEach(function (el) { el.hidden = lump; });
       $$('[data-histlump]', histForm).forEach(function (el) { el.hidden = !lump; });
-      if (lump) histForm.elements.end.value = '';
     };
     histForm.addEventListener('change', histSync);
     histSync();

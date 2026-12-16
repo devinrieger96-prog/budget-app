@@ -11,7 +11,7 @@
 <div class="btnrow mortactions">
   {% if a %}<button type="button" class="btn ghost sm" data-open="#loansheet">{{ icon('gear') }}<span>Rate and payment</span></button>
   <button type="button" class="btn ghost sm" data-open="#detailsheet">{{ icon('calendar') }}<span>Start and renewal</span></button>
-  <button type="button" class="btn ghost sm" data-open="#histsheet">{{ icon('plus') }}<span>Add past payments</span></button>{% endif %}
+  <button type="button" class="btn ghost sm" data-open="#histsheet">{{ icon('plus') }}<span>Payment change or lump sum</span></button>{% endif %}
   <a class="btn ghost sm hidephone" href="{{ url_for('debt') }}">{{ icon('target') }}<span>Debt payoff</span></a>
 </div>
 {% if not a %}
@@ -33,23 +33,31 @@
   <div class="tile stat"><div class="statlabel">Paid off</div>{% if m.now and not m.now.never %}<div class="statnum">{{ money.month_name(month_after(today, m.now.months), short=True) }}</div><div class="statsub muted small">In {{ span(m.now.months) }}</div>{% else %}<div class="statnum muted">–</div><div class="statsub muted small">{{ 'Never at this payment' if m.now else 'Add the payment' }}</div>{% endif %}</div>
 </div>
 
+{% if m.estimate is not none and (m.estimate - m.account_owed)|abs >= 100 %}
+<form method="post" action="{{ url_for('mortgage_save') }}" class="notice info">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ a.id }}">
+  {{ icon('bank') }}<span class="grow">{% if m.owed_from == 'details' %}Worked out from your loan details, you owe <b>{{ m.estimate|money }}</b>. The {{ a.name }} account shows {{ m.account_owed|money }}.{% else %}From your loan details you'd owe about {{ m.estimate|money }}, and the {{ a.name }} account shows {{ m.account_owed|money }}.{% endif %}</span>
+  <button class="btn ghost sm" name="action" value="match">Update the account</button>
+</form>
+{% endif %}
 {% if m.original %}
 <section class="tile paiddown">
   <div class="head"><h2>Paid down</h2><span class="muted small">{% if m.start %}Started {{ money.month_name(m.start[:7]) }}{% endif %}{% if m.amort_end %} · {{ m.amort_years }}-year amortization, to {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}{% endif %}</span></div>
   {% set frac = (m.paid_down / m.original) if m.original else 0 %}
   <div class="bar big {{ 'done' if frac >= 1 }}"><i data-w="{{ (frac * 100)|round(1) }}"></i></div>
-  <p class="u-mt6"><b>{{ m.paid_down|money }}</b> of {{ m.original|money }} <span class="muted">({{ (frac * 100)|round(1) }}%)</span>{% if m.amort_end and m.now and not m.now.never %} · <span class="{{ 'pos' if month_after(today, m.now.months) < m.amort_end.strftime('%Y-%m') else 'neg' if month_after(today, m.now.months) > m.amort_end.strftime('%Y-%m') else 'muted' }}">{% set ahead = money.months_between(month_after(today, m.now.months), m.amort_end.strftime('%Y-%m')) %}{% if ahead == 0 %}On schedule{% else %}{{ span(ahead|abs) }} {{ 'ahead of' if ahead > 0 else 'behind' }} schedule{% endif %}</span>{% endif %}</p>
+  <p class="u-mt6"><b>{{ m.paid_down|money }}</b> of {{ m.original|money }} <span class="muted">({{ (frac * 100)|round(1) }}%)</span>{% if m.interest_paid %} · <span class="muted">{{ m.interest_paid|money }} interest paid so far</span>{% endif %}{% if m.amort_end and m.now and not m.now.never %} · <span class="{{ 'pos' if month_after(today, m.now.months) < m.amort_end.strftime('%Y-%m') else 'neg' if month_after(today, m.now.months) > m.amort_end.strftime('%Y-%m') else 'muted' }}">{% set ahead = money.months_between(month_after(today, m.now.months), m.amort_end.strftime('%Y-%m')) %}{% if ahead == 0 %}On schedule{% else %}{{ span(ahead|abs) }} {{ 'ahead of' if ahead > 0 else 'behind' }} schedule{% endif %}</span>{% endif %}</p>
 </section>
 {% endif %}
 {% if m.renewal %}
-<button type="button" class="notice info" data-open="#detailsheet">{{ icon('calendar') }}<span class="grow">Renews {{ fmt_day(m.renewal) }}{% if m.renew_months %} (in {{ span(m.renew_months) }}){% endif %} at {{ '%.2f'|format(m.renewal_apr / 100) }}%{% if m.renewal_apr != m.apr %}, {{ 'up' if m.renewal_apr > m.apr else 'down' }} from {{ '%.2f'|format(m.apr / 100) }}%{% endif %}.{% if m.renew_payment %} The payment then is about <b>{{ m.renew_payment|money }}</b>{{ ' a month' if m.periods == 12 else ' every 2 weeks' }}, to finish by {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}.{% else %} The payoff dates here use the new rate from then on, with the same payment.{% endif %}</span>{{ icon('right') }}</button>
+<button type="button" class="notice info" data-open="#detailsheet">{{ icon('calendar') }}<span class="grow">Renews {{ fmt_day(m.renewal) }}{% if m.renew_months %} (in {{ span(m.renew_months) }}){% endif %} at {{ '%.2f'|format(m.renewal_apr / 100) }}%{% if m.renewal_apr != m.apr %}, {{ 'up' if m.renewal_apr > m.apr else 'down' }} from {{ '%.2f'|format(m.apr / 100) }}%{% endif %}.{% if m.renew_payment and m.renew_payment > m.regular %} The payment then goes up to about <b>{{ m.renew_payment|money }}</b>{{ ' a month' if m.periods == 12 else ' every 2 weeks' }}, to finish by {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}.{% elif m.renew_min %} The lender's payment then would be about {{ m.renew_min|money }}; these dates assume you keep paying <b>{{ m.regular|money }}</b>, which finishes sooner.{% else %} The payoff dates here use the new rate from then on, with the same payment.{% endif %}</span>{{ icon('right') }}</button>
 {% elif m.apr %}
 <button type="button" class="notice info" data-open="#detailsheet">{{ icon('calendar') }}<span class="grow">Add your renewal date and the new rate (if you know it) to see what changes then.</span>{{ icon('right') }}</button>
 {% endif %}
 
 {% if m.without and m.now and not m.now.never and not m.without.never %}
 {% set saved = m.without.months - m.now.months %}
-<div class="notice info">{{ icon('check') }}<span class="grow">Your extra payments took about <b>{{ span(saved) if saved > 0 else 'less than a month' }}</b> off and save about <b>{{ (m.without.interest - m.now.interest)|money }}</b> in interest. Without them it'd be paid off in {{ money.month_name(month_after(today, m.without.months)) }}.</span></div>
+{% set rcut = (m.without.renew_payment or 0) - (m.now.renew_payment or 0) %}
+<div class="notice info">{{ icon('check') }}<span class="grow">Your extra payments {% if m.owed_from == 'details' %}took <b>{{ (m.without_owed - m.owed)|money }}</b> off what you owe, {% endif %}save about <b>{{ m.interest_saved|money }}</b> in interest over the loan{% if rcut > 0 and m.now.renew_payment > m.regular %} and lower the payment at renewal by about <b>{{ rcut|money }}</b>{% endif %}{% if saved > 0 %}, and take <b>{{ span(saved) }}</b> off (without them it'd be paid off in {{ money.month_name(month_after(today, m.without.months)) }}){% endif %}.{% if rcut > 0 and m.now.renew_payment > m.regular %} The renewal resets the payment to finish by {{ money.month_name(m.amort_end.strftime('%Y-%m')) }}, so extra paid now lowers that payment rather than the payoff date.{% endif %}</span></div>
 {% elif m.now and m.now.never %}
 <div class="notice">{{ icon('trend') }}<span class="grow">The regular payment doesn't cover the interest, so this never gets paid off. Check the rate and payment.</span></div>
 {% endif %}
@@ -102,6 +110,7 @@
     <div>Paid off<b>{{ money.month_name(month_after(today, whatif.months), short=True) }}</b></div>
     <div>Sooner by<b class="pos">{{ span(cut) if cut > 0 else 'under a month' }}</b></div>
     <div>Interest saved<b class="pos">{{ (m.now.interest - whatif.interest)|money }}</b></div>
+    {% if m.now.renew_payment and whatif.renew_payment and m.now.renew_payment > m.regular %}<div>Payment at renewal<b>{{ whatif.renew_payment|money }}</b><span class="muted small">{{ (m.now.renew_payment - whatif.renew_payment)|money }} less</span></div>{% endif %}
   </div>
   {% endif %}
   {% endif %}
@@ -117,8 +126,8 @@
 {% endif %}
 
 <section class="tile" id="history">
-  <div class="head"><h2>Payments</h2><button type="button" class="btn ghost sm" data-open="#histsheet">{{ icon('plus') }}<span>Add past payments</span></button></div>
-  <p class="muted small u-mt6">Transfers into {{ a.name }} from your budget, plus any history you've typed in. History is only used here, it doesn't change the balance.</p>
+  <div class="head"><h2>Payments</h2><button type="button" class="btn ghost sm" data-open="#histsheet">{{ icon('plus') }}<span>Payment change or lump sum</span></button></div>
+  <p class="muted small u-mt6">{% if m.owed_from == 'details' %}Owed is worked out from the start date, original amount and rate: the regular payment every {{ 'month' if m.periods == 12 else '2 weeks' }} since {{ money.month_name(m.start[:7]) }} (changing on the dates you add), with transfers into {{ a.name }} from your budget and lump sums taken off on their dates. Add a payment change only when the amount changed, at a renewal say.{% else %}Transfers into {{ a.name }} from your budget, plus lump sums you've added. Owed is the account balance, so lump sums from before you used Budget are already in it.{% endif %}</p>
   {% if m.history %}
   {% set rows = m.history|reverse|list %}
   <div class="table"><table class="data">
@@ -131,19 +140,19 @@
   </details>
   {% endif %}
   {% else %}
-  <p class="muted">No payments yet. Record each one as a transfer from your chequing account to {{ a.name }}, or make it a monthly bill on <a href="{{ url_for('bills') }}">Bills</a> (Transfer, to {{ a.name }}) so it's added for you. For payments from before you started using Budget, use <b>Add past payments</b>.</p>
+  <p class="muted">No payments yet. Record each one as a transfer from your chequing account to {{ a.name }}, or make it a monthly bill on <a href="{{ url_for('bills') }}">Bills</a> (Transfer, to {{ a.name }}) so it's added for you. Add a lump sum or a change in the payment with <b>Payment change or lump sum</b>.</p>
   {% endif %}
   {% if entries %}
-  <h3 class="u-mt16">History you typed in</h3>
+  <h3 class="u-mt16">Payment changes and lump sums</h3>
   <ul class="rows">
     {% for e in entries %}
     <li>
-      <span class="rowmain">{% if e.kind == 'lump' %}Lump sum{% elif e.n > 1 %}Regular payments{% else %}Payment{% endif %}{% if e.note %} · {{ e.note }}{% endif %}
+      <span class="rowmain">{% if e.kind == 'change' %}Payment changed to {{ e.amount|money }}{{ ' at %.2f%%'|format(e.apr / 100) if e.apr }}{% elif e.kind == 'lump' %}Lump sum{% elif e.n > 1 %}Regular payments{% else %}Payment{% endif %}{% if e.note %} · {{ e.note }}{% endif %}
         <span class="rowsub muted small">{% if e.n > 1 %}{{ e.n }} × {{ e.amount|money }}, {{ fmt_short(e.first) }} to {{ fmt_short(e.last) }}{% else %}{{ fmt_short(e.first) }}{% endif %}</span></span>
-      <span class="num">{{ e.total|money }}</span>
+      <span class="num">{{ e.total|money if e.kind != 'change' }}</span>
       <form method="post" action="{{ url_for('mortgage_save') }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <input type="hidden" name="id" value="{{ a.id }}"><input type="hidden" name="hid" value="{{ e.id }}">
-        <button class="link small danger" name="action" value="unhistory" data-confirm-click="Remove {{ 'these ' ~ e.n ~ ' payments' if e.n > 1 else 'this' }} from the history?">Remove</button></form>
+        <button class="link small danger" name="action" value="unhistory" data-confirm-click="Remove {{ 'these ' ~ e.n ~ ' payments' if e.n > 1 else 'this' }}?">Remove</button></form>
     </li>
     {% endfor %}
   </ul>
@@ -153,22 +162,21 @@
 <dialog id="histsheet" class="sheet">
   <form method="post" action="{{ url_for('mortgage_save') }}" data-histform>
     <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ a.id }}">
-    <div class="sheethead"><h2>Add past payments</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="sheethead"><h2>Payment change or lump sum</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
     <div class="seg" role="radiogroup" aria-label="Kind">
-      <label><input type="radio" name="kind" value="regular" checked>Regular payments</label>
-      <label><input type="radio" name="kind" value="lump">Lump sum</label>
+      <label><input type="radio" name="action" value="change" checked>Payment changed</label>
+      <label><input type="radio" name="action" value="history">Lump sum</label>
     </div>
-    <p class="muted small" data-histregular>A run of the same payment, like {{ (m.regular or 210000)|money }} every month from when the mortgage started until you began using Budget. Add another run when the amount changed (at a renewal, say).</p>
-    <p class="muted small" data-histlump hidden>A one-off payment on top of the regular ones, like a prepayment at the anniversary.</p>
+    <input type="hidden" name="kind" value="lump">
+    <p class="muted small" data-histchange>When the regular payment changed, at a renewal say. Budget works out the payments in between.</p>
+    <p class="muted small" data-histlump hidden>A one-off payment on top of the regular ones, like a prepayment at the anniversary. Don't add ones already in your budget as transfers.</p>
     <div class="formgrid">
-      <label>Amount<input name="amount" inputmode="decimal" value="{{ m.regular|input if m.regular }}" placeholder="0.00" required></label>
-      <label data-histregular>Paid<select name="freq">{% for k, v in pay_freqs.items() %}<option value="{{ k }}" {{ 'selected' if k == m.freq }}>{{ v[0] }}</option>{% endfor %}</select></label>
-      <label><span data-histregular>First payment</span><span data-histlump hidden>Date</span><input type="date" name="date" value="{{ m.start or '' }}" max="{{ today.isoformat() }}" required></label>
-      <label data-histregular>Last payment<input type="date" name="end" max="{{ today.isoformat() }}"></label>
+      <label><span data-histchange>New payment</span><span data-histlump hidden>Amount</span><input name="amount" inputmode="decimal" placeholder="0.00" required></label>
+      <label><span data-histchange>Changed on</span><span data-histlump hidden>Date</span><input type="date" name="date" max="{{ today.isoformat() }}" required></label>
+      <label data-histchange>New rate (%)<input name="apr" inputmode="decimal" placeholder="Optional"></label>
     </div>
     <label data-histlump hidden>Note<input name="note" maxlength="120" placeholder="Optional, e.g. Anniversary prepayment"></label>
-    <p class="muted small" data-histregular>Leave Last payment empty to add just one. Don't include payments already in your budget as transfers, or they'll count twice.</p>
-    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="history">Add</button></div>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Add</button></div>
   </form>
 </dialog>
 
@@ -180,13 +188,17 @@
       <label>Start date<input type="date" name="loan_start" value="{{ a.loan_start or '' }}"></label>
       <label>Original amount<input name="loan_original" inputmode="decimal" value="{{ a.loan_original|input }}" placeholder="0.00"></label>
       <label>Amortization (years)<input name="amort_years" type="number" min="0" max="50" value="{{ a.amort_years or '' }}" placeholder="e.g. 25"></label>
+      <label>Rate at the start (%)<input name="loan_start_apr" inputmode="decimal" value="{{ '%.2f'|format(a.loan_start_apr / 100) if a.loan_start_apr else '' }}" placeholder="Same as now"></label>
     </div>
+    <label>What's owed<select name="owed_from">
+      <option value="details" {{ 'selected' if a.loan_owed_from != 'account' }}>Work it out from these details and the payments</option>
+      <option value="account" {{ 'selected' if a.loan_owed_from == 'account' }}>Use the {{ a.name }} account balance</option></select></label>
     <h3>Next renewal</h3>
     <div class="formgrid">
       <label>Renewal date<input type="date" name="renewal_date" value="{{ a.renewal_date or '' }}"></label>
       <label>New interest rate (%)<input name="renewal_apr" inputmode="decimal" value="{{ '%.2f'|format(a.renewal_apr / 100) if a.renewal_apr else '' }}" placeholder="Same as now"></label>
     </div>
-    <p class="muted small">From the renewal date the payoff uses the new rate. With a start date and amortization, the payment is reset then so it still finishes on time (as lenders do); without them the payment stays the same. On the day, the new rate becomes the rate.</p>
+    <p class="muted small">From the renewal date the payoff uses the new rate. Your payment stays the same, unless the new rate needs more to finish within the amortization (with a start date and amortization set). Fill in the start date, original amount and rate at the start, and what's owed is worked out from them and your payments. On the day, the new rate becomes the rate.</p>
     <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="details">Save</button></div>
   </form>
 </dialog>
@@ -197,6 +209,7 @@
     <input type="hidden" name="id" value="{{ a.id }}">
     <div class="sheethead"><h2>{{ a.name }}</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
     <label>Payment schedule<select name="freq_{{ a.id }}">{% for k, v in pay_freqs.items() %}<option value="{{ k }}" {{ 'selected' if k == m.freq }}>{{ v[0] }}</option>{% endfor %}</select></label>
+    <label>Interest compounds<select name="comp_{{ a.id }}">{% for k, v in compoundings.items() %}<option value="{{ k }}" {{ 'selected' if k == m.comp_key }}>{{ v[0] }}</option>{% endfor %}</select></label>
     <div class="formgrid">
       <label>Interest rate (%)<input name="apr_{{ a.id }}" inputmode="decimal" value="{{ '%.2f'|format(a.apr / 100) if a.apr else '' }}" placeholder="e.g. 4.79"></label>
       <label>Each payment<input name="min_{{ a.id }}" inputmode="decimal" value="{{ a.min_payment|input }}" placeholder="{{ m.regular|input if m.regular_guessed else '' }}"></label>

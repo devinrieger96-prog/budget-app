@@ -200,7 +200,7 @@ def init_db():
             account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
             date TEXT NOT NULL,
             amount INTEGER NOT NULL,               -- cents paid
-            kind TEXT NOT NULL DEFAULT 'regular',  -- regular | lump
+            kind TEXT NOT NULL DEFAULT 'regular',  -- regular | lump | change
             batch TEXT,                            -- payments added together as one run
             note TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
@@ -237,6 +237,17 @@ def init_db():
         # The end of the current term: the rate that takes over then (hundredths of a percent, 0 = same rate).
         conn.execute("ALTER TABLE accounts ADD COLUMN renewal_date TEXT")
         conn.execute("ALTER TABLE accounts ADD COLUMN renewal_apr INTEGER NOT NULL DEFAULT 0")
+    if "apr" not in {r[1] for r in conn.execute("PRAGMA table_info(loan_history)")}:
+        # A payment change (kind 'change': amount is the new payment) can carry the new rate too, 0 = not given.
+        conn.execute("ALTER TABLE loan_history ADD COLUMN apr INTEGER NOT NULL DEFAULT 0")
+    if "loan_start_apr" not in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
+        # The rate a mortgage started at (0 = same as now), and whether what's owed is worked out from the loan's
+        # details ('details') or taken from the account balance ('account').
+        conn.execute("ALTER TABLE accounts ADD COLUMN loan_start_apr INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE accounts ADD COLUMN loan_owed_from TEXT NOT NULL DEFAULT 'details'")
+    if "compounding" not in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
+        # How often a loan's interest compounds: semiannual | monthly, '' = by the budget's currency.
+        conn.execute("ALTER TABLE accounts ADD COLUMN compounding TEXT NOT NULL DEFAULT ''")
     if "share_id" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
         # A bill split with a partner: their share goes to their category when it's added.
         conn.execute("ALTER TABLE schedules ADD COLUMN share_id INTEGER REFERENCES people(id) ON DELETE SET NULL")

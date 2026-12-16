@@ -2283,6 +2283,9 @@ def debt_save():
         freq = f.get("freq_%d" % aid)
         if freq in plans.PAY_FREQS:   # the mortgage page: the amount of each payment on that schedule
             conn.execute("UPDATE accounts SET pay_freq = ? WHERE id = ?", (freq, aid))
+        comp = f.get("comp_%d" % aid)
+        if comp in plans.COMPOUNDING:
+            conn.execute("UPDATE accounts SET compounding = ? WHERE id = ?", (comp, aid))
         else:   # the debt page asks for a monthly amount
             have = conn.execute("SELECT pay_freq FROM accounts WHERE id = ?", (aid,)).fetchone()["pay_freq"]
             pay = plans.payment_for(pay, have)
@@ -2312,7 +2315,7 @@ def mortgage():
     extra = max(0, money.parse(request.args.get("extra"), 0) or 0)
     lump = max(0, money.parse(request.args.get("lump"), 0) or 0)
     whatif = plans.amortize(m["owed"], m["apr"], m["regular"], extra, lump, periods=m["periods"],
-                            renewal=m["renewal_for"](m["freq"])) if m and m["regular"] and (extra or lump) else None
+                            renewal=m["renewal_for"](m["freq"]), comp=m["comp"]) if m and m["regular"] and (extra or lump) else None
     today = dt.date.today()
     chart = None
     if m and m["now"] and not m["now"]["never"]:
@@ -2325,7 +2328,7 @@ def mortgage():
         chart = {"symbol": money.symbol(cur()), "start": m["owed"], "labels": [
             money.month_name(plans.month_after(today, i + 1), short=True) for i in range(n)], "series": series}
     entries = plans.loan_history_entries(db(), a["id"]) if a else []
-    return render_template("mortgage.html", entries=entries, pay_freqs=plans.PAY_FREQS, page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
+    return render_template("mortgage.html", entries=entries, pay_freqs=plans.PAY_FREQS, compoundings=plans.COMPOUNDING, page="debt", loans=loans, a=a, m=m, extra=extra, lump=lump,
                            whatif=whatif, today=today, month_after=plans.month_after, chart=json.dumps(chart))
 
 
@@ -2353,11 +2356,30 @@ def mortgage_save():
         renew = money.parse_date(f.get("renewal_date"))
         years = f.get("amort_years", 0, type=int)
         conn.execute("UPDATE accounts SET loan_start = ?, loan_original = ?, amort_years = ?, renewal_date = ?, "
-                     "renewal_apr = ? WHERE id = ?",
+                     "renewal_apr = ?, loan_start_apr = ?, loan_owed_from = ? WHERE id = ?",
                      (start.isoformat() if start else None, abs(money.parse(f.get("loan_original"), 0)),
                       max(0, min(50, years)), renew.isoformat() if renew else None,
-                      _pct(f.get("renewal_apr")) or 0, a["id"]))
+                      _pct(f.get("renewal_apr")) or 0, _pct(f.get("loan_start_apr")) or 0,
+                      "account" if f.get("owed_from") == "account" else "details", a["id"]))
         flash("Saved.")
+    elif act == "change":
+        amt = abs(money.parse(f.get("amount"), 0))
+        d = money.parse_date(f.get("date"))
+        if not amt or not d or d > dt.date.today():
+            flash("Type the new payment and the date it changed (not in the future).")
+            return redirect(back + "#history")
+        conn.execute("INSERT INTO loan_history (budget_id, account_id, date, amount, kind, apr, note, created_at) "
+                     "VALUES (?,?,?,?,'change',?,'',?)", (b, a["id"], d.isoformat(), amt, _pct(f.get("apr")) or 0,
+                                                         now_iso()))
+        flash("Payment changed to %s on %s." % (fmt(amt), fmt_short(d.isoformat())))
+    elif act == "match":
+        m = plans.mortgage(conn, a)
+        if m["estimate"] is not None and m["estimate"] != m["account_owed"]:
+            engine.add_tx(conn, b, current_user()["id"], a["id"], dt.date.today().isoformat(),
+                          m["account_owed"] - m["estimate"],
+                          engine.payee_id(conn, b, "Reconciliation adjustment"), None,
+                          "Matched to the mortgage tracker's estimate", cleared=1, learn=False)
+            flash("%s now shows %s owing." % (a["name"], fmt(m["estimate"])))
     elif act == "history":
         amt = abs(money.parse(f.get("amount"), 0))
         start = money.parse_date(f.get("date"))
@@ -2382,7 +2404,7 @@ def mortgage_save():
                 conn.execute("DELETE FROM loan_history WHERE id = ?", (hid,))
             flash("Removed.")
     conn.commit()
-    return redirect(back + ("#history" if act in ("history", "unhistory") else ""))
+    return redirect(back + ("#history" if act in ("history", "unhistory", "change") else ""))
 
 
 # ---------- savings goals ----------
