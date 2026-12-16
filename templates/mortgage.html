@@ -26,7 +26,7 @@
 
 <div class="stats mstats compact">
   <div class="tile stat"><div class="statlabel">Owed</div><div class="statnum num">{{ m.owed|money }}</div></div>
-  <div class="tile stat"><div class="statlabel">Regular payment</div><div class="statnum num">{{ m.regular|money }}</div><div class="muted small">{{ 'Worked out from your payments' if m.regular_guessed and m.regular else 'A month' }}{% if m.apr %} · {{ '%.2f'|format(m.apr / 100) }}%{% endif %}</div></div>
+  <div class="tile stat"><div class="statlabel">Regular payment</div><div class="statnum num">{{ m.regular|money }}</div><div class="muted small">{{ m.freq_label }}{{ ' · worked out from your payments' if m.regular_guessed and m.regular }}{% if m.apr %} · {{ '%.2f'|format(m.apr / 100) }}%{% endif %}</div></div>
   <div class="tile stat"><div class="statlabel">Extra paid</div><div class="statnum num pos">{{ m.extra_paid|money }}</div><div class="muted small">Over the last 5 years</div></div>
   {% if m.now and not m.now.never %}
   <div class="tile stat"><div class="statlabel">Paid off</div><div class="statnum statsm">{{ money.month_name(month_after(today, m.now.months)) }}</div><div class="muted small">{{ span(m.now.months) }} · {{ m.now.interest|money }} interest to go</div></div>
@@ -40,12 +40,44 @@
 <div class="notice">{{ icon('trend') }}<span class="grow">The regular payment doesn't cover the interest, so this never gets paid off. Check the rate and payment.</span></div>
 {% endif %}
 
+{% if m.schedules %}
+{% set cur_s = m.schedules|selectattr('current')|first %}
+<section class="tile">
+  <div class="head"><h2>Payment schedule</h2><span class="muted small">The same mortgage paid three ways</span></div>
+  <div class="schedcards">
+    {% for x in m.schedules %}
+    <div class="schedcard {{ 'on' if x.current }}">
+      <div class="schedhead"><b>{{ x.label }}</b>{% if x.current %}<span class="tag good">Yours</span>{% endif %}</div>
+      <div class="muted small">{{ x.payment|money }} {{ 'a month' if x.key == 'monthly' else 'every 2 weeks' }} · {{ x.yearly|money }} a year</div>
+      {% if x.never %}<p class="neg small">Doesn't cover the interest.</p>{% else %}
+      <div class="schedfree">Paid off <b>{{ money.month_name(month_after(today, x.months)) }}</b></div>
+      <div class="muted small">{{ x.interest|money }} interest to go</div>
+      {% if not x.current and cur_s and not cur_s.never %}
+      {% set dm = cur_s.months - x.months %}{% set di = cur_s.interest - x.interest %}
+      <div class="small {{ 'pos' if di > 0 else 'neg' if di < 0 else 'muted' }}">{% if di > 0 %}{{ span(dm) if dm > 0 else 'About as soon' }}{{ ' sooner' if dm > 0 }}, saves {{ di|money }}{% elif di < 0 %}{{ span(-dm) ~ ' later, ' if dm < 0 }}costs {{ (-di)|money }} more{% else %}About the same{% endif %}</div>
+      {% endif %}
+      {% endif %}
+      {% if not x.current %}
+      <form method="post" action="{{ url_for('debt_save') }}" class="u-mt6">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('mortgage', id=a.id) }}">
+        <input type="hidden" name="id" value="{{ a.id }}"><input type="hidden" name="apr_{{ a.id }}" value="{{ '%.2f'|format(a.apr / 100) }}">
+        <input type="hidden" name="freq_{{ a.id }}" value="{{ x.key }}"><input type="hidden" name="min_{{ a.id }}" value="{{ x.payment|input }}">
+        <button class="btn ghost sm">I've switched to this</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="muted small">Bi-weekly spreads the same yearly amount over 26 payments. Accelerated bi-weekly pays half the monthly payment every 2 weeks, which adds up to one extra monthly payment a year. Ask your lender before switching; some charge for it or set the amount themselves.</p>
+</section>
+{% endif %}
+
 {% if m.regular and m.now and not m.now.never %}
 <section class="tile">
   <div class="head"><h2>What if I paid more?</h2></div>
   <form method="get" action="{{ url_for('mortgage') }}" class="whatif">
     <input type="hidden" name="id" value="{{ a.id }}">
-    <label>Extra every month<input name="extra" inputmode="decimal" value="{{ extra|input }}" placeholder="0.00"></label>
+    <label>Extra a month<input name="extra" inputmode="decimal" value="{{ extra|input }}" placeholder="0.00"></label>
     <label>One payment now<input name="lump" inputmode="decimal" value="{{ lump|input }}" placeholder="0.00"></label>
     <button class="btn">Work It Out</button>
   </form>
@@ -87,11 +119,12 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('mortgage', id=a.id) }}">
     <input type="hidden" name="id" value="{{ a.id }}">
     <div class="sheethead"><h2>{{ a.name }}</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <label>Payment schedule<select name="freq_{{ a.id }}">{% for k, v in pay_freqs.items() %}<option value="{{ k }}" {{ 'selected' if k == m.freq }}>{{ v[0] }}</option>{% endfor %}</select></label>
     <div class="formgrid">
       <label>Interest rate (%)<input name="apr_{{ a.id }}" inputmode="decimal" value="{{ '%.2f'|format(a.apr / 100) if a.apr else '' }}" placeholder="e.g. 4.79"></label>
-      <label>Regular payment a month<input name="min_{{ a.id }}" inputmode="decimal" value="{{ a.min_payment|input }}" placeholder="{{ m.regular|input if m.regular_guessed else '' }}"></label>
+      <label>Each payment<input name="min_{{ a.id }}" inputmode="decimal" value="{{ a.min_payment|input }}" placeholder="{{ m.regular|input if m.regular_guessed else '' }}"></label>
     </div>
-    <p class="muted small">Leave the payment empty and Budget uses what you usually pay. Anything paid on top of it in a month counts as extra. If you pay every two weeks, type what that comes to in a month.</p>
+    <p class="muted small">The amount that comes out each time (each month, or every 2 weeks). Leave it empty and Budget uses what you usually pay. Anything paid on top of it counts as extra.</p>
     <p class="muted small">Transfers count the whole payment off what you owe, interest included. Now and then, reconcile {{ a.name }} with the balance your lender shows so Owed stays right.</p>
     <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div>
   </form>

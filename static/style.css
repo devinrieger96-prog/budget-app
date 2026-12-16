@@ -734,3 +734,8 @@ button.notice{border:0;width:100%;text-align:left;cursor:pointer;font:inherit;fo
   .debttable input.amt{width:100%;max-width:none;display:block;margin:0}
   .subrow .btnrow{width:100%;justify-content:flex-end}
 }
+.schedcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0}
+.schedcard{background:var(--pill);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+.schedcard.on{border-color:rgba(var(--accent-rgb),.5)}
+.schedhead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.schedfree{margin-top:6px;color:var(--muted);font-size:13px}.schedfree b{display:block;font-size:19px;color:var(--text)}

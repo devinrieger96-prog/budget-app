@@ -301,7 +301,7 @@ def debts(accounts):
         guessed = not a.get("min_payment")
         rate = (a.get("apr") or 0) / 10000 / 12
         if a.get("min_payment"):
-            minimum = a["min_payment"]
+            minimum = monthly_equivalent(a["min_payment"], a.get("pay_freq") or "monthly")
         elif a["kind"] == "loan":   # a guess: what pays it off in about 5 years
             minimum = int(owed / 60) if not rate else int(owed * rate / (1 - (1 + rate) ** -60))
         else:   # cards: about 2% of the balance plus the interest
@@ -355,46 +355,103 @@ def payoff(debt_list, extra, method, start=None):
 
 # ---------- a mortgage (or any loan) ----------
 
-def amortize(owed, apr, payment, extra=0, lump=0, limit=720):
-    """Pay `payment` + `extra` a month (and `lump` now) until it's paid. Returns {"months", "interest", "balances",
-    "never"}; balances are what's owed at the end of each month."""
+PAY_FREQS = {   # how often a mortgage payment comes out: (label, payments a year)
+    "monthly": ("Monthly", 12),
+    "biweekly": ("Bi-weekly", 26),
+    "accelerated": ("Accelerated bi-weekly", 26),
+}
+
+
+def amortize(owed, apr, payment, extra=0, lump=0, periods=12, limit=720):
+    """Pay `payment` every period (12 or 26 a year), plus `extra` a month spread over the payments and `lump` now,
+    until it's paid. Returns {"months", "interest", "balances", "never", "payments"}; balances are what's owed at
+    the end of each month."""
     bal = max(0, owed - lump)
-    interest, months, balances = 0, 0, []
-    while bal > 0 and months < limit:
-        months += 1
-        i = round(bal * apr / 10000 / 12)
+    per_extra = extra * 12 // periods
+    interest, n, by_month = 0, 0, {}
+    start = bal
+    while bal > 0 and n < limit * periods // 12:
+        n += 1
+        i = round(bal * apr / 10000 / periods)
         interest += i
-        bal = bal + i - min(bal + i, payment + extra)
-        balances.append(bal)
-        if months == 3 and bal >= owed - lump:   # the payment doesn't cover the interest
-            return {"months": None, "interest": None, "balances": balances, "never": True}
-    return {"months": months if bal <= 0 else None, "interest": interest, "balances": balances, "never": bal > 0}
+        bal = bal + i - min(bal + i, payment + per_extra)
+        by_month[(n * 12 - 1) // periods] = bal
+        if n == periods // 4 + 2 and bal >= start:   # the payment doesn't cover the interest
+            return {"months": None, "interest": None, "balances": [], "never": True, "payments": n}
+    months = max(by_month) + 1 if by_month else 0
+    balances = [by_month.get(m) for m in range(months)]
+    for m in range(1, months):
+        if balances[m] is None:
+            balances[m] = balances[m - 1]
+    return {"months": months if bal <= 0 else None, "interest": interest, "balances": balances, "never": bal > 0,
+            "payments": n}
+
+
+def monthly_equivalent(payment, freq):
+    """What a payment on this schedule comes to as the monthly payment it's based on."""
+    if freq == "biweekly":
+        return payment * 26 // 12
+    if freq == "accelerated":
+        return payment * 2
+    return payment
+
+
+def payment_for(monthly, freq):
+    """Each payment on this schedule for a mortgage whose monthly payment is `monthly`. Bi-weekly spreads the same
+    yearly amount over 26 payments; accelerated bi-weekly pays half the monthly amount 26 times, which comes to one
+    extra monthly payment a year."""
+    if freq == "biweekly":
+        return monthly * 12 // 26
+    if freq == "accelerated":
+        return monthly // 2
+    return monthly
 
 
 def loan_payments(conn, account_id, today=None):
-    """Money paid into a loan account, month by month: [{"month", "paid"}], oldest first (the last 5 years)."""
+    """Each payment into a loan account over the last 5 years, oldest first: [{"date", "amount"}]."""
     today = today or dt.date.today()
     since = money.month_add(today.strftime("%Y-%m"), -59) + "-01"
-    return [{"month": r["m"], "paid": r["s"]} for r in conn.execute(
-        "SELECT substr(date, 1, 7) AS m, SUM(amount) AS s FROM transactions WHERE account_id = ? AND parent_id IS NULL "
-        "AND amount > 0 AND date >= ? GROUP BY 1 ORDER BY 1", (account_id, since))]
+    return [dict(r) for r in conn.execute(
+        "SELECT date, amount FROM transactions WHERE account_id = ? AND parent_id IS NULL AND amount > 0 AND date >= ? "
+        "ORDER BY date, id", (account_id, since))]
 
 
 def mortgage(conn, account, today=None):
-    """Where a loan stands: the regular payment (as set, or worked out from the payments in the budget), the extra
-    paid on top of it, when it'll be paid off and what the extra has saved."""
+    """Where a loan stands: the payment schedule and regular payment (as set, or worked out from the payments in
+    the budget), the extra paid on top of it, when it'll be paid off, what the extra has saved, and how the other
+    payment schedules would do."""
     today = today or dt.date.today()
     owed = max(0, -account["balance"])
     apr = account.get("apr") or 0
-    history = loan_payments(conn, account["id"], today)
-    recent = [h["paid"] for h in history[-7:-1] or history[-6:]]   # leave out this month, it may be half done
-    regular = account.get("min_payment") or (int(statistics.median(recent)) if recent else 0)
-    guessed = not account.get("min_payment")
-    for h in history:
-        h["regular"] = min(h["paid"], regular) if regular else h["paid"]
-        h["extra"] = h["paid"] - h["regular"]
+    freq = account.get("pay_freq") if account.get("pay_freq") in PAY_FREQS else "monthly"
+    periods = PAY_FREQS[freq][1]
+    pays = loan_payments(conn, account["id"], today)
+    regular = account.get("min_payment") or 0
+    guessed = not regular
+    if guessed and pays:
+        if freq == "monthly":
+            by = {}
+            for p in pays:
+                by[p["date"][:7]] = by.get(p["date"][:7], 0) + p["amount"]
+            recent = [v for m, v in sorted(by.items()) if m < today.strftime("%Y-%m")][-6:] or list(by.values())[-6:]
+        else:
+            recent = [p["amount"] for p in pays[-10:]]
+        regular = int(statistics.median(recent))
+    # A payment close to the regular one (or bigger) is a regular payment; anything above it, or a smaller payment
+    # (a lump sum on its own), is extra.
+    history = {}
+    for p in pays:
+        h = history.setdefault(p["date"][:7], {"month": p["date"][:7], "paid": 0, "regular": 0, "extra": 0, "count": 0})
+        h["paid"] += p["amount"]
+        h["count"] += 1
+        # Payments made on another schedule (monthly ones from before a switch to bi-weekly) are regular too.
+        fits = [c for c in (monthly_equivalent(regular, freq), regular) if regular and p["amount"] >= c * 0.9]
+        reg = min(p["amount"], max(fits)) if fits else 0
+        h["regular"] += reg if regular else p["amount"]
+        h["extra"] += p["amount"] - reg if regular else 0
+    history = [history[k] for k in sorted(history)]
     extra_paid = sum(h["extra"] for h in history)
-    now = amortize(owed, apr, regular) if regular else None
+    now = amortize(owed, apr, regular, periods=periods) if regular else None
     # Without the extra payments the balance would be higher by about what was paid extra (and its interest since).
     without = None
     if regular and extra_paid:
@@ -403,9 +460,18 @@ def mortgage(conn, account, today=None):
             if h["extra"]:
                 months_ago = money.months_between(h["month"], today.strftime("%Y-%m"))
                 added += round(h["extra"] * (1 + apr / 10000 / 12) ** months_ago)
-        without = amortize(owed + added, apr, regular)
+        without = amortize(owed + added, apr, regular, periods=periods)
+    # The same mortgage on each schedule, from the monthly payment this one is based on.
+    schedules = []
+    if regular and apr:
+        base = monthly_equivalent(regular, freq)
+        for k, (label, n) in PAY_FREQS.items():
+            pay = regular if k == freq else payment_for(base, k)
+            schedules.append(dict(amortize(owed, apr, pay, periods=n), key=k, label=label, payment=pay,
+                                  yearly=pay * n, current=k == freq))
     return {"id": account["id"], "name": account["name"], "owed": owed, "apr": apr, "regular": regular,
-            "regular_guessed": guessed, "history": history, "extra_paid": extra_paid, "now": now, "without": without}
+            "freq": freq, "freq_label": PAY_FREQS[freq][0], "periods": periods, "regular_guessed": guessed,
+            "history": history, "extra_paid": extra_paid, "now": now, "without": without, "schedules": schedules}
 
 
 def month_after(today, months):
