@@ -362,29 +362,45 @@ PAY_FREQS = {   # how often a mortgage payment comes out: (label, payments a yea
 }
 
 
-def amortize(owed, apr, payment, extra=0, lump=0, periods=12, limit=720):
+def payment_to_clear(owed, apr, periods, n):
+    """The payment that pays off `owed` in `n` payments."""
+    if n <= 0:
+        return owed
+    r = apr / 10000 / periods
+    return int(round(owed / n)) if not r else int(round(owed * r / (1 - (1 + r) ** -n)))
+
+
+def amortize(owed, apr, payment, extra=0, lump=0, periods=12, limit=720, renewal=None):
     """Pay `payment` every period (12 or 26 a year), plus `extra` a month spread over the payments and `lump` now,
-    until it's paid. Returns {"months", "interest", "balances", "never", "payments"}; balances are what's owed at
-    the end of each month."""
+    until it's paid. renewal = (payments until it, new rate, new payment or None to keep the payment) changes the
+    rate part way. Returns {"months", "interest", "balances", "never", "payments", "renew_payment"}; balances are
+    what's owed at the end of each month."""
     bal = max(0, owed - lump)
     per_extra = extra * 12 // periods
     interest, n, by_month = 0, 0, {}
     start = bal
+    renew_payment = None
     while bal > 0 and n < limit * periods // 12:
+        if renewal and n == renewal[0]:
+            apr = renewal[1]
+            if renewal[2]:
+                payment = renew_payment = renewal[2](bal, apr)
+            start = bal   # the check below starts again from here
         n += 1
         i = round(bal * apr / 10000 / periods)
         interest += i
         bal = bal + i - min(bal + i, payment + per_extra)
         by_month[(n * 12 - 1) // periods] = bal
-        if n == periods // 4 + 2 and bal >= start:   # the payment doesn't cover the interest
-            return {"months": None, "interest": None, "balances": [], "never": True, "payments": n}
+        if n in (periods // 4 + 2, (renewal[0] if renewal else 0) + periods // 4 + 2) and bal >= start:
+            return {"months": None, "interest": None, "balances": [], "never": True, "payments": n,
+                    "renew_payment": renew_payment}   # the payment doesn't cover the interest
     months = max(by_month) + 1 if by_month else 0
     balances = [by_month.get(m) for m in range(months)]
     for m in range(1, months):
         if balances[m] is None:
             balances[m] = balances[m - 1]
     return {"months": months if bal <= 0 else None, "interest": interest, "balances": balances, "never": bal > 0,
-            "payments": n}
+            "payments": n, "renew_payment": renew_payment}
 
 
 def monthly_equivalent(payment, freq):
@@ -408,12 +424,45 @@ def payment_for(monthly, freq):
 
 
 def loan_payments(conn, account_id, today=None):
-    """Each payment into a loan account over the last 5 years, oldest first: [{"date", "amount"}]."""
-    today = today or dt.date.today()
-    since = money.month_add(today.strftime("%Y-%m"), -59) + "-01"
-    return [dict(r) for r in conn.execute(
-        "SELECT date, amount FROM transactions WHERE account_id = ? AND parent_id IS NULL AND amount > 0 AND date >= ? "
-        "ORDER BY date, id", (account_id, since))]
+    """Each payment into a loan account, oldest first: [{"date", "amount", "kind"}]. The ones in the budget (money
+    into the account) and the ones typed in as history; kind is "lump" for a lump sum typed in, else "regular"."""
+    rows = [dict(r, kind="regular", entered=False) for r in conn.execute(
+        "SELECT date, amount FROM transactions WHERE account_id = ? AND parent_id IS NULL AND amount > 0 "
+        "AND COALESCE(payee_id, 0) NOT IN (SELECT id FROM payees WHERE name = 'Starting balance') ORDER BY date, id",
+        (account_id,))]
+    rows += [dict(r, entered=True) for r in conn.execute(
+        "SELECT date, amount, kind FROM loan_history WHERE account_id = ? ORDER BY date, id", (account_id,))]
+    rows.sort(key=lambda r: r["date"])
+    return rows
+
+
+def add_loan_history(conn, bid, account_id, start, end, amount, freq, kind="regular", note=""):
+    """Type in past payments: one payment on `start`, or (with `end` and a frequency) every payment from `start` to
+    `end`. Returns how many were added."""
+    batch = now_iso() + ":%d" % account_id if end and freq else None
+    d, n = start, 0
+    while d and n < 2000:
+        conn.execute("INSERT INTO loan_history (budget_id, account_id, date, amount, kind, batch, note, created_at) "
+                     "VALUES (?,?,?,?,?,?,?,?)", (bid, account_id, d.isoformat(), amount, kind, batch, note, now_iso()))
+        n += 1
+        if not (end and freq):
+            break
+        d = engine.next_date(d, "biweekly" if freq in ("biweekly", "accelerated") else freq)
+        if d > end:
+            break
+    return n
+
+
+def loan_history_entries(conn, account_id):
+    """What's been typed in, for the list with remove buttons: runs of regular payments as one line each, and
+    each lump sum or single payment on its own."""
+    out = []
+    for r in conn.execute(
+            "SELECT batch, MIN(id) AS id, MIN(date) AS first, MAX(date) AS last, COUNT(*) AS n, MIN(amount) AS amount, "
+            "SUM(amount) AS total, kind, MAX(note) AS note FROM loan_history WHERE account_id = ? "
+            "GROUP BY COALESCE(batch, 'one:' || id) ORDER BY first DESC", (account_id,)):
+        out.append(dict(r))
+    return out
 
 
 def mortgage(conn, account, today=None):
@@ -426,17 +475,48 @@ def mortgage(conn, account, today=None):
     freq = account.get("pay_freq") if account.get("pay_freq") in PAY_FREQS else "monthly"
     periods = PAY_FREQS[freq][1]
     pays = loan_payments(conn, account["id"], today)
+    start_d = money.parse_date(account.get("loan_start") or "")
+    years = account.get("amort_years") or 0
+    amort_end = None
+    if start_d and years:
+        amort_end = start_d.replace(year=start_d.year + years) if not (start_d.month == 2 and start_d.day == 29) \
+            else dt.date(start_d.year + years, 2, 28)
+    renew_d = money.parse_date(account.get("renewal_date") or "")
+    renew_d = renew_d if renew_d and renew_d > today else None
+    renew_apr = account.get("renewal_apr") or apr
+
+    def renewal_for(key):
+        """(payments until renewal, new rate, new payment) for amortize on this payment schedule, or None."""
+        if not renew_d:
+            return None
+        periods_ = PAY_FREQS[key][1]
+        if periods_ == 12:
+            k = money.months_between(today.strftime("%Y-%m"), renew_d.strftime("%Y-%m"))
+        else:
+            k = (renew_d - today).days // 14
+        new_pay = None
+        if amort_end and amort_end > renew_d:   # the payment is reset to finish on the original schedule
+            if key == "accelerated":   # half of what the monthly payment would be
+                left = money.months_between(renew_d.strftime("%Y-%m"), amort_end.strftime("%Y-%m"))
+                new_pay = lambda bal, rate: payment_to_clear(bal, rate, 12, left) // 2
+            else:
+                left = (amort_end - renew_d).days * periods_ // 365
+                new_pay = lambda bal, rate: payment_to_clear(bal, rate, periods_, left)
+        return (max(0, k), renew_apr, new_pay)
+
     regular = account.get("min_payment") or 0
     guessed = not regular
     if guessed and pays:
         if freq == "monthly":
             by = {}
             for p in pays:
+                if p["kind"] == "lump":
+                    continue
                 by[p["date"][:7]] = by.get(p["date"][:7], 0) + p["amount"]
             recent = [v for m, v in sorted(by.items()) if m < today.strftime("%Y-%m")][-6:] or list(by.values())[-6:]
         else:
-            recent = [p["amount"] for p in pays[-10:]]
-        regular = int(statistics.median(recent))
+            recent = [p["amount"] for p in pays if p["kind"] == "regular"][-10:]
+        regular = int(statistics.median(recent)) if recent else 0
     # A payment close to the regular one (or bigger) is a regular payment; anything above it, or a smaller payment
     # (a lump sum on its own), is extra.
     history = {}
@@ -447,11 +527,16 @@ def mortgage(conn, account, today=None):
         # Payments made on another schedule (monthly ones from before a switch to bi-weekly) are regular too.
         fits = [c for c in (monthly_equivalent(regular, freq), regular) if regular and p["amount"] >= c * 0.9]
         reg = min(p["amount"], max(fits)) if fits else 0
-        h["regular"] += reg if regular else p["amount"]
-        h["extra"] += p["amount"] - reg if regular else 0
+        if p["kind"] == "lump":
+            reg = 0
+        elif not regular:
+            reg = p["amount"]
+        h["regular"] += reg
+        h["extra"] += p["amount"] - reg
+        h["entered"] = h.get("entered") or p["entered"]
     history = [history[k] for k in sorted(history)]
     extra_paid = sum(h["extra"] for h in history)
-    now = amortize(owed, apr, regular, periods=periods) if regular else None
+    now = amortize(owed, apr, regular, periods=periods, renewal=renewal_for(freq)) if regular else None
     # Without the extra payments the balance would be higher by about what was paid extra (and its interest since).
     without = None
     if regular and extra_paid:
@@ -460,16 +545,23 @@ def mortgage(conn, account, today=None):
             if h["extra"]:
                 months_ago = money.months_between(h["month"], today.strftime("%Y-%m"))
                 added += round(h["extra"] * (1 + apr / 10000 / 12) ** months_ago)
-        without = amortize(owed + added, apr, regular, periods=periods)
+        without = amortize(owed + added, apr, regular, periods=periods, renewal=renewal_for(freq))
     # The same mortgage on each schedule, from the monthly payment this one is based on.
     schedules = []
     if regular and apr:
         base = monthly_equivalent(regular, freq)
         for k, (label, n) in PAY_FREQS.items():
             pay = regular if k == freq else payment_for(base, k)
-            schedules.append(dict(amortize(owed, apr, pay, periods=n), key=k, label=label, payment=pay,
+            schedules.append(dict(amortize(owed, apr, pay, periods=n, renewal=renewal_for(k)), key=k, label=label, payment=pay,
                                   yearly=pay * n, current=k == freq))
+    original = account.get("loan_original") or 0
+    paid_down = max(0, original - owed) if original else None
     return {"id": account["id"], "name": account["name"], "owed": owed, "apr": apr, "regular": regular,
+            "original": original, "start": account.get("loan_start"), "paid_down": paid_down,
+            "since": history[0]["month"] if history else None, "amort_years": years, "amort_end": amort_end,
+            "renewal": renew_d, "renewal_apr": renew_apr if renew_d else None, "renewal_for": renewal_for,
+            "renew_payment": now["renew_payment"] if now else None,
+            "renew_months": money.months_between(today.strftime("%Y-%m"), renew_d.strftime("%Y-%m")) if renew_d else None,
             "freq": freq, "freq_label": PAY_FREQS[freq][0], "periods": periods, "regular_guessed": guessed,
             "history": history, "extra_paid": extra_paid, "now": now, "without": without, "schedules": schedules}
 
