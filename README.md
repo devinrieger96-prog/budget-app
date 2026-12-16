@@ -51,7 +51,9 @@ and phones.
   notes, amount or account and actions that set the payee, category or notes.
 - **Bills.** Repeating transactions (weekly to yearly). Post them when they come out, skip one,
   or let them post themselves on the day.
-- **Reports.** Spending by category, income and spending by month, and net worth over time.
+- **Reports.** A Sankey diagram of where the money went (income sources into spending groups and categories,
+  plus what was saved or taken from savings), spending by category, income and spending by month, and net worth
+  over time. Pick this month, last month, the last 3, 6 or 12 months, this year or last year.
 - **App colour** in Settings (the same eight as the Music app).
 - **Installs like an app** on phones and computers (Chrome/Edge: *Install app*; iPhone: Share →
   *Add to Home Screen*). Phones get a bottom tab bar and bottom-sheet dialogs; computers get a
