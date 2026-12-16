@@ -4,6 +4,7 @@
 {% block title %}{{ account.name if account else 'Transactions' }} · Budget · {{ app_name }}{% endblock %}
 {% block mtitle %}{{ account.name if account else 'Transactions' }}{% endblock %}
 {% block contentclass %}widepage{% endblock %}
+{% block head %}{% if inv %}<script src="{{ asset('charts.js') }}" defer></script><script src="{{ asset('invest.js') }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
 {% set here = url_for('account', aid=account.id) if account else url_for('transactions') %}
 <div class="titlerow">
@@ -22,11 +23,34 @@
     <button type="button" class="btn hidephone" data-add>{{ icon('plus') }}<span>Add</span></button>
   </div>
 </div>
+{% if inv %}
+{% import "_invest.html" as invm with context %}
+<div class="btnrow invbtns">
+  <button type="button" class="btn" data-addtrade>{{ icon('plus') }}<span>Add Trade</span></button>
+  <a class="btn ghost" href="{{ url_for('investments') }}">{{ icon('trend') }}<span>All Investments</span></a>
+</div>
+{{ invm.summary(inv.held.value, inv.held.cost, inv.held.day, account.cash, inv.change, dict(inv.ranges)[inv.range]) }}
+{{ invm.perf_chart(inv.has_chart, inv.ranges, inv.range, url_for('account', aid=account.id)) }}
+<section class="tile invacct">
+  <h2><span class="grow">Holdings</span><span class="num">{{ inv.held.value|money }}</span></h2>
+  {% if inv.held.rows %}{{ invm.holdings_list(inv.held.rows) }}{% else %}<p class="muted u-m0">No shares yet. Add a trade for each stock, ETF or fund you bought, and this account's balance follows the market.</p>{% endif %}
+  {% if inv.held.realized %}<p class="muted small u-m0">Gains from sales {{ inv.held.realized|money(true) }}</p>{% endif %}
+</section>
+{{ invm.trades_list(inv.trades) }}
+{{ invm.trade_sheet(inv.accounts, url_for('account', aid=account.id, range=inv.range)) }}
+<script type="application/json" id="chartdata">{{ inv.chart|safe }}</script>
+<h2 class="cashhead">Cash</h2>
+{% endif %}
 {% if account %}
 <div class="acctsum">
+  {% if inv %}<div>Cash<b class="{{ 'neg' if account.cash < 0 }}">{{ account.cash|money }}</b></div>
+  <div>Cleared<b>{{ account.cleared|money }}</b></div>
+  <div>Not cleared yet<b>{{ (account.cash - account.cleared)|money }}</b></div>
+  {% else %}
   <div>Balance<b class="{{ 'neg' if account.balance < 0 }}">{{ account.balance|money }}</b></div>
   <div>Cleared<b>{{ account.cleared|money }}</b></div>
   <div>Not cleared yet<b>{{ (account.balance - account.cleared)|money }}</b></div>
+  {% endif %}
   {% if account.reconciled_at %}<div>Reconciled<b>{{ fmt_short(account.reconciled_at[:10]) }}</b></div>{% endif %}
 </div>
 {% endif %}

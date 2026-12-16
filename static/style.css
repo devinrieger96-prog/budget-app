@@ -637,6 +637,54 @@ a.dangerlink{color:var(--red-text)}
 .bgroups>.bhead{background:var(--bg);border:0;border-radius:0;margin-bottom:-4px}
 .bgroups>.bgrid{margin:0}
 
+/* ---------- investments ---------- */
+:root{--series-cost:var(--muted)}
+.s-val{background:var(--accent)}
+.s-cost{background:var(--series-cost)}
+.legend i.dashed{height:2px;width:14px;border-radius:0;background:repeating-linear-gradient(90deg,var(--series-cost) 0 5px,transparent 5px 8px)}
+.invstats .statnum{font-size:26px}
+.invstats .small{margin-top:4px}
+.invbtns{margin-top:-8px}
+.invacct{display:flex;flex-direction:column;gap:10px}
+.invacct h2{display:flex;align-items:center;gap:10px;margin:0}
+.invacct h2 .num{font-size:18px;color:var(--muted)}
+.plainlink{color:var(--text);text-decoration:none;display:flex;align-items:center;gap:10px}
+.plainlink .ic{width:20px;height:20px;color:var(--accent)}
+.holds{display:flex;flex-direction:column}
+.hold{display:grid;grid-template-columns:minmax(140px,2fr) repeat(6,minmax(76px,1fr)) 40px;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--track);font-size:14px}
+.hold:last-child{border-bottom:0}
+.hold.head{color:var(--muted);font-size:13px;padding-top:0}
+.hold .hname{display:flex;flex-direction:column;min-width:0}
+.hold .hname b{font:600 15px "Space Grotesk",Inter,sans-serif}
+.hold .hname .small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hold .num{display:flex;flex-direction:column;align-items:flex-end}
+.hold .num b{font-weight:600}
+.trades{display:flex;flex-direction:column}
+.trades .txlist{display:flex;flex-direction:column}
+.trade{display:flex;align-items:center;gap:14px;padding:10px 4px;border:0;border-bottom:1px solid var(--track);background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer;border-radius:8px;width:100%}
+.trade:last-child{border-bottom:0}
+.trade:hover{background:var(--inset)}
+.trade .tdate{color:var(--muted);width:64px;flex:none;font-size:14px}
+.trade .grow{display:flex;flex-direction:column;min-width:0}
+.trade .grow .small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cashhead{margin:8px 0 -8px}
+.symbox{position:relative;display:flex;flex-direction:column;gap:6px}
+.symlist{position:absolute;left:0;right:0;top:76px;z-index:10;background:#1d2128;border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 30px rgba(0,0,0,.5);overflow:hidden;max-height:300px;overflow-y:auto}
+.symlist button{display:flex;gap:10px;align-items:baseline;width:100%;padding:10px 13px;border:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.symlist button:hover,.symlist button.on{background:var(--track)}
+.symlist b{font:600 14px "Space Grotesk",Inter,sans-serif;flex:none}
+.symlist span{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.symlist em{margin-left:auto;color:var(--faint);font-size:12px;font-style:normal;flex:none}
+.tradetotal{display:flex;justify-content:space-between;margin:0;font-size:15px}
+.tradetotal b{font:600 18px "Space Grotesk",Inter,sans-serif}
+.seg label:has(input[value=buy]:checked){background:var(--green-bg);color:var(--green-text)}
+.seg label:has(input[value=sell]:checked){background:var(--red-bg);color:var(--red-text)}
+@media (max-width:700px){
+  .hold{grid-template-columns:minmax(0,1fr) auto auto 36px;gap:10px}
+  .invstats{grid-template-columns:1fr 1fr}
+  .invstats .statnum{font-size:20px}
+  .trade .tdate{width:52px}
+}
 /* Forecast, subscriptions, debt, mortgage, partner */
 .statsm{font-size:22px;line-height:1.25;overflow-wrap:anywhere}
 .s-line{background:var(--accent)}.s-level{background:var(--series-out);height:2px !important;border-radius:1px !important}.s-faint{background:var(--faint)}

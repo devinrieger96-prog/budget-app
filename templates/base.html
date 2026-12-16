@@ -58,6 +58,7 @@
         {% if key == 'forecast' and low_balance() %}<span class="count warn" title="Balance gets low">!</span>{% endif %}
         {% if key == 'partner' and partners()|length == 1 and partners()[0].balance > 0 %}<span class="num small muted" title="{{ partners()[0].name }} owes you">{{ partners()[0].balance|money }}</span>{% endif %}</a>
       {% endfor %}
+      {% if accts|selectattr('kind', 'equalto', 'investment')|rejectattr('closed')|list %}<a class="{{ 'on' if page == 'investments' }}" href="{{ url_for('investments') }}">{{ icon('trend') }}<span>Investments</span></a>{% endif %}
       <a class="sidelabel" href="{{ url_for('accounts') }}"><span>Accounts</span><span class="num">{{ accts|selectattr('closed', 'equalto', 0)|sum(attribute='balance')|money }}</span></a>
       {% for a in accts if not a.closed %}
       <a class="acct {{ 'on' if account is defined and account and account.id == a.id }}" href="{{ url_for('account', aid=a.id) }}" data-sideacct="{{ a.id }}">{{ acct_icon(a.kind) }}<span>{{ a.name }}</span><span class="bal {{ 'neg' if a.balance < 0 }}">{{ a.balance|money }}</span></a>
@@ -101,7 +102,7 @@
   </div>
   <nav class="tabbar" aria-label="Sections">
     <a class="{{ 'on' if page == 'budget' }}" href="{{ url_for('budget_month', month=money.this_month()) }}">{{ icon('envelope') }}<span>Budget</span></a>
-    <a class="{{ 'on' if page in ('accounts', 'account', 'transactions') }}" href="{{ url_for('accounts') }}">{{ icon('bank') }}<span>Accounts</span>{% if uncategorized() %}<span class="count">{{ uncategorized() }}</span>{% endif %}</a>
+    <a class="{{ 'on' if page in ('accounts', 'account', 'transactions', 'investments') }}" href="{{ url_for('accounts') }}">{{ icon('bank') }}<span>Accounts</span>{% if uncategorized() %}<span class="count">{{ uncategorized() }}</span>{% endif %}</a>
     <button type="button" class="addtab" data-add aria-label="Add a transaction"><span>{{ icon('plus') }}</span></button>
     <a class="{{ 'on' if page == 'reports' }}" href="{{ url_for('reports') }}">{{ icon('chart') }}<span>Reports</span></a>
     <a class="{{ 'on' if page in ('more', 'bills', 'rules', 'payees', 'categories', 'settings', 'admin', 'forecast', 'subscriptions', 'debt', 'partner') }}" href="{{ url_for('more') }}">{{ icon('grid') }}<span>More</span>{% if due_bills() %}<span class="count">{{ due_bills() }}</span>{% endif %}</a>
