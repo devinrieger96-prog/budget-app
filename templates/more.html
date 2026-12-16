@@ -17,6 +17,7 @@
   <a href="{{ url_for('rules') }}">{{ icon('wand') }}Rules</a>
   <a href="{{ url_for('categories') }}">{{ icon('tag') }}Categories and goals</a>
   <a href="{{ url_for('payees') }}">{{ icon('user') }}Payees</a>
+  <a href="{{ url_for('sheet_import') }}">{{ icon('upload') }}Import a budget spreadsheet</a>
 </section>
 <section class="tile morelist">
   <a href="{{ url_for('forecast') }}">{{ icon('trend') }}Forecast, next 60 days{% if low_balance() %}<span class="count">!</span>{% endif %}</a>

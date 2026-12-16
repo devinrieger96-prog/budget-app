@@ -53,6 +53,12 @@ and phones.
 - **Imports.** Upload a CSV, OFX/QFX or QIF file from your bank. Columns are guessed and can be
   changed, duplicates and transactions you already typed in are matched, and rules run on
   everything that comes in.
+- **Import a budget spreadsheet.** More, Import a budget spreadsheet: upload an Excel workbook (`.xlsx`,
+  e.g. downloaded from Google Sheets) or a CSV. It finds transaction lists (Date and Amount columns,
+  side-by-side Expenses and Income tables too), monthly budgets (categories down the side, months across
+  the top) and one-month budgets (a Budget/Planned column, maybe Actual; one tab per month works). You
+  review everything first; categories, groups and accounts it names are matched or added, past budget
+  amounts are filled in, and importing the same file twice adds nothing.
 - **Bring your Actual Budget over.** On the welcome page, upload an Actual export (`.zip`) and
   its accounts, categories, payees, transactions, budgets and simple rules are copied in.
 - **Rules.** "If the payee contains Costco, set category to Groceries", with conditions on payee,

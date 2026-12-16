@@ -3,3 +3,4 @@ gunicorn==23.*
 requests==2.32.*
 Pillow>=11,<14
 pillow-heif==1.*
+openpyxl==3.1.*

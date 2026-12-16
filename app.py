@@ -32,6 +32,7 @@ import ocr
 import plans
 import plexauth
 import receipts
+import sheets
 import worker
 from db import DATA_DIR, connect, init_db, now_iso
 
@@ -1654,6 +1655,123 @@ def account_import(aid):
     return render_template("import.html", page="account", account=a, step="preview", state=state, rows=rows,
                            skipped=skipped, token=token, header=header, width=width,
                            date_formats=importers.DATE_FORMATS, new_count=sum(1 for r in rows if not r["dupe"]))
+
+
+# ---------- importing a budget spreadsheet ----------
+
+def _sheet_state(token):
+    path = _import_path(token)
+    if not os.path.exists(path):
+        return path, None
+    with open(path) as fh:
+        state = json.load(fh)
+    return path, state if state.get("kind") == "sheet" else None
+
+
+@app.route("/import-spreadsheet", methods=["GET", "POST"])
+@login_required
+def sheet_import():
+    if request.method == "GET" and not request.args.get("t"):
+        return render_template("sheet_import.html", page="more", step="upload")
+    if request.method == "POST" and request.files.get("file"):
+        if limited("import", "u%d" % current_user()["id"]):
+            abort(429)
+        f = request.files["file"]
+        try:
+            book = sheets.read(f.filename, f.read())
+            tables = sheets.find_tables(book, f.filename or "")
+        except (sheets.SheetError, importers.ImportError_) as e:
+            flash(str(e))
+            return redirect(url_for("sheet_import"))
+        if not tables:
+            flash("Nothing in that file looked like a budget or a list of transactions. A transactions sheet needs a "
+                  "Date and an Amount column; a budget needs categories down the side and months (or a Budget "
+                  "column) across the top.")
+            return redirect(url_for("sheet_import"))
+        # Keep only the sheets the tables are on.
+        keep = sorted({t["sheet"] for t in tables})
+        remap = {old: new for new, old in enumerate(keep)}
+        for t in tables:
+            t["sheet"] = remap[t["sheet"]]
+        accts = db().execute("SELECT id FROM accounts WHERE budget_id = ? AND closed = 0 AND on_budget = 1 "
+                             "ORDER BY position, id LIMIT 1", (bid(),)).fetchone()
+        state = {"kind": "sheet", "name": (f.filename or "spreadsheet")[:80], "sheets": [book[i] for i in keep],
+                 "tables": tables, "opts": {"account": str(accts["id"]) if accts else "new",
+                                            "new_account": "From spreadsheet", "overwrite": False,
+                                            "account_col": True}}
+        os.makedirs(IMPORT_DIR, exist_ok=True)
+        for old in os.listdir(IMPORT_DIR):
+            p = os.path.join(IMPORT_DIR, old)
+            if os.path.getmtime(p) < time.time() - 86400:
+                os.remove(p)
+        token = secrets.token_hex(8)
+        with open(_import_path(token), "w") as fh:
+            json.dump(state, fh)
+        return redirect(url_for("sheet_import", t=token))
+    token = request.values.get("t", "")
+    path, state = _sheet_state(token)
+    if not state:
+        flash("That import has expired. Choose the file again.")
+        return redirect(url_for("sheet_import"))
+    v = request.values
+    if v.get("remap"):
+        o = state["opts"]
+        o["account"] = v.get("account", o["account"])
+        o["new_account"] = engine.clean_name(v.get("new_account"), 60) or "From spreadsheet"
+        o["overwrite"] = v.get("overwrite") == "1"
+        o["account_col"] = v.get("account_col") == "1"
+        for t in state["tables"]:
+            p = t["id"] + "_"
+            use = v.get(p + "use")
+            allowed = ("tx", "skip") if t["type"] == "tx" else ("budget", "spent", "skip")
+            if use in allowed:
+                t["use"] = use
+            if t["type"] == "tx":
+                if v.get(p + "sign") in dict(sheets.SIGNS):
+                    t["sign"] = v[p + "sign"]
+                for k in ("date", "payee", "category", "notes", "amount", "outflow", "inflow", "account"):
+                    if (p + k) in v:
+                        x = v.get(p + k, "")
+                        t["cols"][k] = int(x) if x.isdigit() and int(x) < sheets.MAX_COLS else None
+                if t["cols"]["amount"] is not None:
+                    t["cols"]["outflow"] = t["cols"]["inflow"] = None
+                if v.get(p + "date_format") in dict(importers.DATE_FORMATS):
+                    t["date_format"] = v[p + "date_format"]
+            elif t["type"] == "months":
+                y = v.get(p + "year", "")
+                if y.isdigit() and 1950 <= int(y) <= 2100:
+                    t["year"] = int(y)
+            else:
+                if money.valid_month(v.get(p + "month", "")):
+                    t["month"] = v[p + "month"]
+                t["with_actual"] = v.get(p + "actual") == "1"
+        with open(path, "w") as fh:
+            json.dump(state, fh)
+    p = sheets.plan(db(), bid(), state)
+    if request.method == "POST" and request.form.get("go"):
+        counts = sheets.save(db(), bid(), current_user()["id"], p)
+        db().commit()
+        os.remove(path)
+        bits = []
+        for key, one, many in (("transactions", "transaction", "transactions"),
+                               ("budgeted", "budget amount", "budget amounts"),
+                               ("categories", "new category", "new categories"),
+                               ("accounts", "new account", "new accounts")):
+            if counts[key]:
+                bits.append("%d %s" % (counts[key], one if counts[key] == 1 else many))
+        msg = ("Added " + ", ".join(bits)) if bits else "Nothing new to add"
+        if counts["matched"]:
+            msg += ", and matched %d you'd already entered" % counts["matched"]
+        flash(msg + " from %s." % state["name"])
+        if p["budget_months"]:
+            return redirect(url_for("budget_month", month=p["budget_months"][-1]))
+        return redirect(url_for("transactions"))
+    accounts = db().execute("SELECT id, name FROM accounts WHERE budget_id = ? AND closed = 0 ORDER BY position, id",
+                            (bid(),)).fetchall()
+    return render_template("sheet_import.html", page="more", step="review", state=state, plan=p, token=token,
+                           accounts=accounts, uses=sheets.USES, signs=sheets.SIGNS, text=sheets.text,
+                           date_formats=importers.DATE_FORMATS, month_name=money.month_name,
+                           this_year=dt.date.today().year)
 
 
 # ---------- rules ----------
