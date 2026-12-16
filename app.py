@@ -25,14 +25,16 @@ import backup
 import engine
 import importers
 import money
+import ocr
 import plexauth
+import receipts
 import worker
 from db import DATA_DIR, connect, init_db, now_iso
 
 APP_NAME = os.environ.get("APP_NAME", "DevinServer")
 TRUST_PROXY = int(os.environ.get("TRUST_PROXY", "0") or 0)
 ALLOW_FRIENDS = os.environ.get("ALLOW_FRIENDS", "true").lower() in ("1", "true", "yes")
-LIMITS = {"login": (20, 15), "import": (40, 15)}  # (max tries, minutes)
+LIMITS = {"login": (20, 15), "import": (40, 15), "receipt": (30, 15)}  # (max tries, minutes)
 # App colour (same eight as the music app).
 THEMES = {"orange": "#f26b2a", "red": "#e63946", "pink": "#e8448f", "purple": "#7c5cf0",
           "blue": "#2f7cf6", "teal": "#14b8a6", "green": "#22c55e", "yellow": "#eab308"}
@@ -1219,6 +1221,39 @@ def tx_save():
     if not tid:
         flash("Added %s%s." % (fmt(abs(amount)), " to " + (f.get("payee") or "") if f.get("payee") and kind == "out" else ""))
     return redirect(back)
+
+
+RECEIPT_MAX = 16 * 1024 * 1024
+
+
+@app.route("/api/receipt", methods=["POST"])
+@login_required
+def api_receipt():
+    """A photo of a receipt read into the Add a transaction sheet: payee, date, total and (from the payee's
+    usual category or a rule) a category. The photo is read on this server and isn't kept."""
+    if limited("receipt", "u%d" % current_user()["id"]):
+        return jsonify(error="That's a lot of receipts at once. Wait a few minutes and try again."), 429
+    f = request.files.get("photo")
+    if not f:
+        return jsonify(error="Take or choose a photo of the receipt first."), 400
+    data = f.read(RECEIPT_MAX + 1)
+    if len(data) > RECEIPT_MAX:
+        return jsonify(error="That photo is too big. Photos can be up to 16 MB."), 400
+    try:
+        lines = [ln.text for ln in ocr.read_lines(data, columns=False)]
+    except ocr.OcrFailed as e:
+        return jsonify(error=str(e).replace("the page flat", "the receipt flat")), 400
+    got = receipts.read(lines, payee_names(), dt.date.today())
+    tx = {"payee": got["payee"], "imported_payee": got["raw_payee"], "notes": "",
+          "amount": -(got["total"] or 0), "account_id": request.form.get("account_id", type=int),
+          "category_id": None}
+    if got["payee"] or got["raw_payee"]:
+        engine.apply_rules(db(), bid(), tx)
+    cat = tx["category_id"] or payee_categories().get((tx["payee"] or "").lower())
+    return jsonify(payee=tx["payee"] or "", date=got["date"].isoformat() if got["date"] else "",
+                   amount=money.to_input(got["total"]) if got["total"] else "",
+                   category_id=cat if cat and _own_category(cat, True) else None,
+                   lines=lines[:200])
 
 
 @app.route("/api/accounts/order", methods=["POST"])
