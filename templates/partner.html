@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% from "_macros.html" import acct_options %}
+{% block title %}Split with partner · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Split with partner{% endblock %}
+{% block content %}
+{% set ps = partners() %}
+<div class="titlerow">
+  <h1>{{ person.name if person else 'Split with partner' }}</h1>
+  <div class="btnrow">
+    {% if ps|length > 1 %}<div class="chips">{% for x in ps %}<a class="chip {{ 'on' if person and x.id == person.id }}" href="{{ url_for('partner_page', id=x.id) }}">{{ x.name }}</a>{% endfor %}</div>{% endif %}
+    {% if person %}<button type="button" class="btn ghost" data-open="#partnersheet" aria-label="Partner settings">{{ icon('gear') }}</button>{% endif %}
+    <button type="button" class="btn {{ 'ghost' if person }}" data-open="#addpartner">{{ icon('plus') }}<span>{{ 'Add someone' if person else 'Add your partner' }}</span></button>
+  </div>
+</div>
+<p class="lead">For costs you share, like rent and utilities. Split a transaction with your partner and their part goes on their tab. When they pay you back, settle up and the tab goes down.</p>
+
+{% if person %}
+{% set bal = person.balance %}
+<div class="stats compact">
+  <div class="tile stat"><div class="statlabel">{{ person.name ~ ' owes you' if bal >= 0 else 'You owe ' ~ person.name }}</div><div class="statnum num {{ 'pos' if bal > 0 else 'neg' if bal < 0 }}">{{ bal|abs|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Their usual share</div><div class="statnum">{{ person.share }}%</div></div>
+  <div class="tile stat"><div class="statlabel">Kept in</div><div class="statnum statsm">{{ person.category_name }}</div></div>
+</div>
+{% if bal %}
+<section class="tile settle">
+  <form method="post" action="{{ url_for('partner_save') }}" class="settleform">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ person.id }}">
+    <input type="hidden" name="direction" value="{{ 'paid_me' if bal > 0 else 'paid_them' }}">
+    <div class="grow"><h2 class="u-m0">Settle up</h2>
+      <p class="muted small u-mt6">{{ 'When ' ~ person.name ~ ' pays you back, record it here. It goes into the account as money in, and off their tab.' if bal > 0 else 'When you pay ' ~ person.name ~ ' back, record it here.' }}</p></div>
+    <div class="formgrid">
+      <label>Amount<input name="amount" inputmode="decimal" value="{{ (bal|abs)|input }}" required></label>
+      <label>{{ 'Into' if bal > 0 else 'From' }}<select name="account_id">{{ acct_options() }}</select></label>
+      <label>Date<input type="date" name="date" value="{{ today }}"></label>
+      <span class="settlebtn"><button class="btn" name="action" value="settle">{{ icon('check') }}{{ 'Got paid' if bal > 0 else 'Paid them' }}</button></span>
+    </div>
+  </form>
+</section>
+{% endif %}
+
+<section class="tile">
+  <div class="head"><h2>History</h2><span class="muted small">{% if person.since %}Counting from {{ fmt_short(person.since) }}{% endif %}</span></div>
+  <ul class="rows">
+    {% for r in ledger %}
+    <li>
+      <span class="duepill {{ 'soon' if r.kind == 'paid' else '' }}">{{ fmt_short(r.date) }}</span>
+      <span class="rowmain">{{ r.payee or ('Payment' if r.kind == 'paid' else 'Shared cost') }}
+        <span class="rowsub muted small">{% if r.kind == 'paid' %}{{ 'Paid you back' if r.amount > 0 else 'You paid them' }}{% else %}Their part of {{ (r.total|abs)|money }}{% endif %} · {{ r.account_name }}</span></span>
+      <span class="num {{ 'amt-in' if r.amount > 0 }}">{{ (-r.amount)|money(true) if r.kind == 'shared' else (-r.amount)|money }}</span>
+      <span class="num muted small ledgerbal" title="Owed after this">{{ r.owed|money }}</span>
+    </li>
+    {% else %}
+    <li class="muted">Nothing split yet. When you add a transaction, tap <b>Split with partner</b>. You can also tick transactions on the Transactions page and split them all at once.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<dialog id="partnersheet" class="sheet">
+  <form method="post" action="{{ url_for('partner_save') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ person.id }}">
+    <div class="sheethead"><h2>{{ person.name }}</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="formgrid">
+      <label>Name<input name="name" value="{{ person.name }}" maxlength="40" required></label>
+      <label>Their usual share (%)<input name="share" type="number" min="1" max="99" value="{{ person.share }}"></label>
+    </div>
+    <label>Count their tab from<input type="date" name="since" value="{{ person.since or '' }}"></label>
+    <p class="muted small">Leave it empty to count everything in {{ person.category_name }}. Set a date if older history there doesn't add up (for example, the last time you were square).</p>
+    <div class="sheetbtns">
+      <button class="link danger" name="action" value="delete" data-confirm-click="Stop splitting with {{ person.name }}? Their category and its transactions stay.">Remove</button>
+      <span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+{% else %}
+<section class="tile hero">
+  <div class="emptyart">{{ icon('people') }}</div>
+  <h2>Share costs with a partner or roommate</h2>
+  <p class="muted">Add them, then split rent, groceries or bills as you go. Budget keeps a running total of what they owe you.</p>
+  <button type="button" class="btn" data-open="#addpartner">{{ icon('plus') }}Add your partner</button>
+</section>
+{% endif %}
+
+<dialog id="addpartner" class="sheet" {{ 'data-autoopen' if adding }}>
+  <form method="post" action="{{ url_for('partner_save') }}" data-addpartner>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="sheethead"><h2>Add a partner</h2><button type="button" class="iconbtn" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="formgrid">
+      <label>Their name<input name="name" maxlength="40" placeholder="e.g. Neil" required autocapitalize="words"></label>
+      <label>Their usual share (%)<input name="share" type="number" min="1" max="99" value="50"></label>
+    </div>
+    {% if candidates %}<div class="seg" role="radiogroup" aria-label="Category">
+      <label><input type="radio" name="how" value="new" {{ 'checked' if not guess }}>Start fresh</label>
+      <label><input type="radio" name="how" value="link" {{ 'checked' if guess }}>I already use a category</label>
+    </div>{% endif %}
+    <p class="muted small" data-hownew {{ 'hidden' if guess }}>Budget makes a category for their half (in a <b>Shared costs</b> group) and keeps their tab there.</p>
+    {% if candidates %}<div data-howlink {{ 'hidden' if not guess }}>
+      <p class="muted small">If you've been putting their half in a category of its own (like <b>Neil's half</b> in Actual or YNAB), pick it. Everything already in it becomes their tab: the halves you put there and the money they paid back.</p>
+      <div class="formgrid">
+        <label>Category<select name="category_id">{% for c in candidates %}<option value="{{ c.id }}" {{ 'selected' if c.id == guess }}>{{ c.name }}</option>{% endfor %}</select></label>
+        <label>Count from<input type="date" name="since" value=""></label>
+      </div>
+      <p class="muted small">Leave Count from empty to use all of it.</p>
+    </div>{% endif %}
+    <div class="sheetbtns"><span class="grow"></span><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" name="action" value="add">Add</button></div>
+  </form>
+</dialog>
+{% endblock %}

@@ -174,6 +174,24 @@ def init_db():
             alerted TEXT,                          -- the due date the admin was last told about
             created_at TEXT NOT NULL
         );
+        -- Someone you share costs with (a partner, a roommate). Their share of a cost goes to their own category,
+        -- and their payments back go there too, so the category's running total is what they owe you.
+        CREATE TABLE IF NOT EXISTS people (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            budget_id INTEGER NOT NULL REFERENCES budgets(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+            share INTEGER NOT NULL DEFAULT 50,     -- their usual share of a cost, percent
+            since TEXT,                            -- count the balance from this date (YYYY-MM-DD), or from the start
+            created_at TEXT NOT NULL,
+            UNIQUE (category_id)
+        );
+        -- Repeating charges someone said aren't a subscription.
+        CREATE TABLE IF NOT EXISTS sub_dismissed (
+            budget_id INTEGER NOT NULL REFERENCES budgets(id) ON DELETE CASCADE,
+            key TEXT NOT NULL,
+            PRIMARY KEY (budget_id, key)
+        );
         CREATE TABLE IF NOT EXISTS attempts (
             who TEXT NOT NULL,
             kind TEXT NOT NULL,
@@ -189,5 +207,18 @@ def init_db():
     # Columns added after the first release.
     if "mode" not in {r[1] for r in conn.execute("PRAGMA table_info(budgets)")}:
         conn.execute("ALTER TABLE budgets ADD COLUMN mode TEXT NOT NULL DEFAULT 'envelope'")
+    if "low_balance" not in {r[1] for r in conn.execute("PRAGMA table_info(budgets)")}:
+        # Forecast: warn when the chequing balance is heading below this (cents), and which accounts count (ids).
+        conn.execute("ALTER TABLE budgets ADD COLUMN low_balance INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE budgets ADD COLUMN forecast_accounts TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE budgets ADD COLUMN debt_extra INTEGER NOT NULL DEFAULT 0")  # paid on top of minimums
+    if "share_id" not in {r[1] for r in conn.execute("PRAGMA table_info(schedules)")}:
+        # A bill split with a partner: their share goes to their category when it's added.
+        conn.execute("ALTER TABLE schedules ADD COLUMN share_id INTEGER REFERENCES people(id) ON DELETE SET NULL")
+    acols = {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}
+    if "apr" not in acols:
+        # Debt payoff: the interest rate (hundredths of a percent, 1999 = 19.99%) and the minimum monthly payment.
+        conn.execute("ALTER TABLE accounts ADD COLUMN apr INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE accounts ADD COLUMN min_payment INTEGER NOT NULL DEFAULT 0")
     conn.commit()
     conn.close()

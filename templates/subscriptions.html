@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon with context %}
+{% block title %}Subscriptions · Budget · {{ app_name }}{% endblock %}
+{% block mtitle %}Subscriptions{% endblock %}
+{% block content %}
+<div class="titlerow"><h1>{{ 'Hidden charges' if show == 'hidden' else 'Subscriptions' }}</h1>
+  <a class="btn ghost" href="{{ url_for('subscriptions', show=None if show == 'hidden' else 'hidden') }}">{{ 'Back to the list' if show == 'hidden' else 'Hidden' }}</a></div>
+<p class="lead">Charges that come round on a schedule, found in the last year of transactions: streaming, phone, gym, insurance and the like.</p>
+{% if show != 'hidden' and active %}
+<div class="stats compact">
+  <div class="tile stat"><div class="statlabel">A year</div><div class="statnum num">{{ yearly|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">A month</div><div class="statnum num">{{ monthly|money }}</div></div>
+  <div class="tile stat"><div class="statlabel">Went up in price</div><div class="statnum">{{ raised|length }}</div></div>
+</div>
+{% endif %}
+{% for s in raised if show != 'hidden' %}
+<div class="notice">{{ icon('trend') }}<span class="grow"><b>{{ s.name }}</b> went up from {{ (s.change.from|abs)|money }} to {{ (s.change.to|abs)|money }} on {{ fmt_short(s.change.date) }}. That's {{ (((s.change.to - s.change.from)|abs) * (s.yearly // (s.amount|abs)))|money }} more a year.</span></div>
+{% endfor %}
+
+{% for title, items in [('Active', subs|rejectattr('stopped')|list), ('Not seen lately', subs|selectattr('stopped')|list)] if items %}
+<section class="tile">
+  <div class="head"><h2>{{ title }}</h2>{% if title != 'Active' %}<span class="muted small">Cancelled, or paid another way?</span>{% endif %}</div>
+  <ul class="rows">
+    {% for s in items %}
+    <li class="subrow">
+      <span class="rowmain">{{ s.name }}{% if s.bill %} <span class="tag">Bill</span>{% endif %}{% if s.change and s.change.up %} <span class="tag warn">Price up</span>{% endif %}
+        <span class="rowsub muted small">{{ s.freq_label }}{% if s.category %} · {{ s.category }}{% endif %} · Last {{ fmt_short(s.last) }}{% if not s.stopped %} · Next about {{ fmt_short(s.next) }}{% endif %}{% if s.varies %} · Amount varies{% endif %}</span></span>
+      <span class="subnums"><span class="num">{{ (s.amount|abs)|money }}</span><span class="muted small num">{{ s.yearly|money }} a year</span></span>
+      <span class="btnrow u-g6">
+        {% if not s.bill and not s.stopped %}
+        <form method="post" action="{{ url_for('bill_save') }}" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="back" value="{{ url_for('subscriptions') }}">
+          <input type="hidden" name="kind" value="out"><input type="hidden" name="name" value="{{ s.name[:60] }}"><input type="hidden" name="payee" value="{{ s.name }}">
+          <input type="hidden" name="amount" value="{{ (s.amount|abs)|input }}"><input type="hidden" name="account_id" value="{{ s.account_id }}">
+          <input type="hidden" name="next_date" value="{{ s.next }}"><input type="hidden" name="frequency" value="{{ s.freq }}">
+          <input type="hidden" name="category_id" value="{{ s.category_id or '' }}">
+          <button class="btn ghost sm" name="action" value="save" title="Add it to Bills so it shows on the forecast with its date">{{ icon('calendar') }}Make a bill</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('subscription_save') }}" class="inline">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="key" value="{{ s.key }}">
+          <input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">
+          {% if s.dismissed %}<button class="link small" name="action" value="unhide">Show again</button>
+          {% else %}<button class="link small" name="action" value="hide" title="Not a subscription">Hide</button>{% endif %}
+        </form>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<section class="tile hero">
+  <div class="emptyart">{{ icon('repeat') }}</div>
+  <h2>{{ 'Nothing hidden' if show == 'hidden' else 'No repeating charges yet' }}</h2>
+  <p class="muted">{{ '' if show == 'hidden' else 'Budget looks for the same payee charging you every week, month or year at about the same price. It needs a few months of transactions to spot them.' }}</p>
+</section>
+{% endfor %}
+{% endblock %}

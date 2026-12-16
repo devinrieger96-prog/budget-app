@@ -21,7 +21,7 @@
       <label data-cat>Category<select name="category_id">{{ cat_options() }}</select></label>
     </div>
     <div class="splits" data-splits hidden>
-      <div class="head"><h3 class="u-m0">Split</h3><span class="muted splitleft" data-splitleft></span></div>
+      <div class="head"><h3 class="u-m0">Split</h3><span class="muted small" data-partnernote></span><span class="muted splitleft" data-splitleft></span></div>
       <div data-splitrows></div>
       <button type="button" class="u-start chip" data-addsplit>{{ icon('plus') }}Add a line</button>
     </div>
@@ -31,6 +31,7 @@
     <div class="sheetbtns">
       <label class="u-mh0 check"><input type="checkbox" name="cleared" value="1"> Cleared</label>
       <button type="button" class="link" data-splitbtn>{{ icon('split', 'ic tiny') }} Split</button>
+      {% for p in partners() %}<button type="button" class="link partnerbtn" data-partnerbtn="{{ p.id }}" title="{{ p.share }}% to {{ p.name }}'s tab">{{ icon('people', 'ic tiny') }} Split with {{ p.name if partners()|length > 1 else 'partner' }}</button>{% endfor %}
       <span class="grow"></span>
       <button type="submit" class="link danger" name="action" value="delete" data-delete hidden formnovalidate data-confirm-click="Delete this transaction?">Delete</button>
       <button type="button" class="btn ghost" data-close>Cancel</button>
@@ -39,4 +40,5 @@
   </form>
 </dialog>
 <datalist id="payeelist">{% for p in payee_names() %}<option value="{{ p }}">{% endfor %}</datalist>
+<script type="application/json" id="partnerinfo">{{ partner_json()|tojson }}</script>
 <script type="application/json" id="payeecats">{{ payee_categories()|tojson }}</script>
